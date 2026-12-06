@@ -8,14 +8,6 @@ import {
     Palette,
 } from "std-widgets.slint";
 
-export struct Line {
-    x1: float,
-    y1: float,
-    x2: float,
-    y2: float,
-    depth: int,
-}
-
 export component AppWindow inherits Window {
     title: "L-system";
     min-width: 1920px;
@@ -29,7 +21,7 @@ export component AppWindow inherits Window {
         "Dragon Curve",
         "Fractal Plant",
         "Hilbert Curve",
-        "Lévy C Curve"
+        "Bush"
     ];
 
     in-out property <string> axiom-text: "FX";
@@ -42,11 +34,12 @@ export component AppWindow inherits Window {
 
     // 1. Используем двустороннюю привязку (<=>) для надежности
     in-out property <float> angle <=> angle-slider.value;
-    in-out property <int> iterations: round(iterations-slider.value);
+    in-out property <float> iterations <=> iterations-slider.value;
     in-out property <float> initial-angle <=> initial-angle-slider.value;
 
-    in property <[Line]> lines: [];
+    // in property <[Line]> lines: [];
     in property <string> expanded-text: "";
+    in property <string> path-commands: "";
 
     callback update-request();
 
@@ -134,7 +127,7 @@ export component AppWindow inherits Window {
                                     root.angle = 25;
                                     root.iterations = 5;
                                     root.initial-angle = 0;
-                                } else if (value == root.preset-names[5]) { // Bush
+                                } else if (value == root.preset-names[5]) { // Hilbert
                                     root.axiom-text = "F";
                                     root.rule1-from = "F";
                                     root.rule1-to = "FF+[+F-F-F]-[-F+F+F]";
@@ -142,10 +135,10 @@ export component AppWindow inherits Window {
                                     root.rule2-to = "";
                                     root.rule3-from = "";
                                     root.rule3-to = "";
-                                    root.angle = 22.5;
-                                    root.iterations = 4;
-                                    root.initial-angle = 0;
-                                } else if (value == root.preset-names[6]) { // Lévy C Curve
+                                    root.angle = 90;
+                                    root.iterations = 5;
+                                    root.initial-angle = 90;
+                                } else if (value == root.preset-names[6]) { // Bush
                                     root.axiom-text = "F";
                                     root.rule1-from = "F";
                                     root.rule1-to = "+F--F+";
@@ -153,9 +146,9 @@ export component AppWindow inherits Window {
                                     root.rule2-to = "";
                                     root.rule3-from = "";
                                     root.rule3-to = "";
-                                    root.angle = 90;
-                                    root.iterations = 5;
-                                    root.initial-angle = 90;
+                                    root.angle = 22.5;
+                                    root.iterations = 4;
+                                    root.initial-angle = 0;
                                 }
                             }
                         }
@@ -255,7 +248,7 @@ export component AppWindow inherits Window {
                             minimum: 0;
                             maximum: 180;
                             step: 0.5;
-                            value: 90.0;
+                            value: 60.0;
                         }
                     }
 
@@ -316,16 +309,21 @@ export component AppWindow inherits Window {
             }
         }
 
-        canvas := Rectangle {
+                canvas := Rectangle {
             background: Palette.background;
             horizontal-stretch: 1;
             vertical-stretch: 1;
             clip: true;
 
-            for line in root.lines: Path {
+            // Один Path для всех линий
+            Path {
                 stroke: Palette.foreground;
                 stroke-width: 1px;
-                commands: "M " + (line.x1 * canvas.width / 1000.0 / 1px) + " " + (line.y1 * canvas.height / 1000.0 / 1px) + " L " + (line.x2 * canvas.width / 1000.0 / 1px) + " " + (line.y2 * canvas.height / 1000.0 / 1px);
+
+                commands: root.path-commands;
+                
+                viewbox-width: 1000;
+                viewbox-height: 1000;
             }
         }
     }

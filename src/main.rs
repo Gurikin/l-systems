@@ -1,7 +1,11 @@
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
 use l_systems::{l_systems::l_system::render, models::request::Request};
-use log::info;
+use log::{debug, info};
 
 slint::include_modules!();
 
@@ -10,6 +14,8 @@ fn main() -> Result<(), slint::PlatformError> {
     info!("Start application L-Systems");
     let ui = AppWindow::new()?;
     let ui_weak = ui.as_weak();
+
+    let request_id = Arc::new(Mutex::new(0));
 
     ui.on_update_request(move || {
         let ui = ui_weak.unwrap();
@@ -35,37 +41,60 @@ fn main() -> Result<(), slint::PlatformError> {
         let request = Request::new(
             ui.get_axiom_text().to_string(),
             rules,
-            ui.get_iterations(),
+            ui.get_iterations() as i32,
             ui.get_angle() as f64,
         );
 
-        // 3. Вызываем логику
-        let response = render(&request);
-        if response.is_err() {
-            return;
-        }
-        let response = response.unwrap();
-        info!("Response = {:?}", response);
+        // Увеличиваем ID запроса, чтобы отслеживать актуальность
+        let mut id_guard = request_id.lock().unwrap();
+        *id_guard += 1;
+        let current_id = *id_guard;
+        drop(id_guard); // Отпускаем блокировку перед запуском потока
 
-        // 4. Конвертируем Segment в Line для Slint
-        let lines: Vec<Line> = response
-            .segments
-            .iter()
-            .map(|s| Line {
-                x1: s.from.x as f32,
-                y1: s.from.y as f32,
-                x2: s.to.x as f32,
-                y2: s.to.y as f32,
-                depth: s.depth,
-            })
-            .collect();
+        let ui_weak_clone = ui_weak.clone();
+        let request_id_clone = request_id.clone();
 
-        // 5. Обновляем UI
-        ui.set_expanded_text(response.expanded.as_str().into());
-        ui.set_lines(slint::ModelRc::new(slint::VecModel::from(lines)));
+        // 2. Запускаем тяжелую работу в фоновом потоке
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            // Вызываем логику и генерируем строку
+            let response = render(&request);
+            if response.is_err() {
+                return;
+            }
+            let response = response.unwrap();
+            debug!("Response = {:?}", response);
+            info!("Response.segments count = {}", response.segments.len());
+
+            let mut path_commands = String::with_capacity(response.segments.len() * 20);
+            for s in response.segments.iter() {
+                path_commands.push_str(&format!(
+                    "M {:.2} {:.2} L {:.2} {:.2} ",
+                    s.from.x, s.from.y, s.to.x, s.to.y
+                ));
+            }
+            let expanded = response.expanded;
+
+            // 3. Возвращаемся в UI-поток для обновления интерфейса
+            let _ = slint::invoke_from_event_loop(move || {
+                // Проверяем, не устарел ли этот запрос
+                // (пользователь мог уже сдвинуть ползунок еще раз, пока мы считали)
+                let id_guard = request_id_clone.lock().unwrap();
+                if *id_guard != current_id {
+                    return; // Отбрасываем устаревший результат
+                }
+                drop(id_guard);
+
+                if let Some(ui) = ui_weak_clone.upgrade() {
+                    ui.set_path_commands(path_commands.into());
+                    ui.set_expanded_text(expanded.into());
+                }
+            });
+            let elapsed = start.elapsed();
+            info!("Prepare for draw by {elapsed:?}");
+        });
     });
 
-    // Вызываем первоначальный рендер при старте
     ui.invoke_update_request();
 
     ui.run()

@@ -41,7 +41,7 @@ root:
 loggers:
   # Для вашего модуля (например, crate::models) установим более подробный уровень
   l_systems::*:
-    level: debug
+    level: info
     appenders:
       - file
     additive: false # Отключает передачу логов в root (чтобы не дублировать в stdout)
