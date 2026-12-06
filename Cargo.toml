@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+log = "0.4.35"
+log4rs = { version = "1.4.0", features = ["gzip"] }
 slint = "1.16"
 
 [build-dependencies]

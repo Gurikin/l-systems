@@ -41,8 +41,8 @@ pub fn expand(request: &Request) -> String {
     current
 }
 
-pub fn render(request: Request) -> Result<Response, Vec<io::Error>> {
-    let expanded = expand(&request);
+pub fn render(request: &Request) -> Result<Response, Vec<io::Error>> {
+    let expanded = expand(request);
     match interpret(&expanded, request.get_angle()) {
         Ok(res) => Ok(Response::new(expanded, res)),
         Err(res) => Err(res),
