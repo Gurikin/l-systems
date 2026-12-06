@@ -49,15 +49,15 @@ fn main() -> Result<(), slint::PlatformError> {
         let mut id_guard = request_id.lock().unwrap();
         *id_guard += 1;
         let current_id = *id_guard;
-        drop(id_guard); // Отпускаем блокировку перед запуском потока
+        drop(id_guard);
 
         let ui_weak_clone = ui_weak.clone();
         let request_id_clone = request_id.clone();
 
-        // 2. Запускаем тяжелую работу в фоновом потоке
+        // 3. Запускаем тяжелую работу в фоновом потоке
         std::thread::spawn(move || {
             let start = Instant::now();
-            // Вызываем логику и генерируем строку
+            
             let response = render(&request);
             if response.is_err() {
                 return;
@@ -66,30 +66,102 @@ fn main() -> Result<(), slint::PlatformError> {
             debug!("Response = {:?}", response);
             info!("Response.segments count = {}", response.segments.len());
 
-            let mut path_commands = String::with_capacity(response.segments.len() * 20);
+            // --- СОЗДАНИЕ ИЗОБРАЖЕНИЯ ---
+            let width = 1000u32;
+            let height = 1000u32;
+            
+            let mut pixel_buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
+            let mut pixmap = tiny_skia::PixmapMut::from_bytes(
+                pixel_buffer.make_mut_bytes(),
+                width,
+                height,
+            ).unwrap();
+
+            pixmap.fill(tiny_skia::Color::TRANSPARENT);
+
+            // 1. Вычисляем Bounding Box (границы рисунка) за один проход
+            let mut min_x = f32::MAX;
+            let mut min_y = f32::MAX;
+            let mut max_x = f32::MIN;
+            let mut max_y = f32::MIN;
+
             for s in response.segments.iter() {
-                path_commands.push_str(&format!(
-                    "M {:.2} {:.2} L {:.2} {:.2} ",
-                    s.from.x, s.from.y, s.to.x, s.to.y
-                ));
+                let x1 = s.from.x as f32;
+                let y1 = s.from.y as f32;
+                let x2 = s.to.x as f32;
+                let y2 = s.to.y as f32;
+
+                min_x = min_x.min(x1).min(x2);
+                min_y = min_y.min(y1).min(y2);
+                max_x = max_x.max(x1).max(x2);
+                max_y = max_y.max(y1).max(y2);
             }
+
+            // Защита от деления на ноль (если нарисована только одна точка)
+            let w = (max_x - min_x).max(0.001);
+            let h = (max_y - min_y).max(0.001);
+
+            // 2. Вычисляем масштаб и смещение (с отступами)
+            let margin = 20.0;
+            let avail_w = width as f32 - margin * 2.0;
+            let avail_h = height as f32 - margin * 2.0;
+            
+            // Находим коэффициент масштабирования, чтобы рисунок поместился целиком
+            let scale = (avail_w / w).min(avail_h / h);
+            
+            let cx = width as f32 / 2.0;
+            let cy = height as f32 / 2.0;
+            let bx = min_x + w / 2.0;
+            let by = min_y + h / 2.0;
+
+            // Создаем матрицу трансформации (масштабирование + центрирование + инверсия оси Y)
+            // В L-системах ось Y обычно идет вверх, а в картинках — вниз, поэтому sy = -scale
+            let transform = tiny_skia::Transform::from_row(
+                scale, 0.0,
+                0.0, -scale,
+                -bx * scale + cx, 
+                by * scale + cy
+            );
+
+            // 3. Отрисовка (Один PathBuilder для всех линий!)
+            let mut paint = tiny_skia::Paint::default();
+            paint.set_color_rgba8(255, 255, 255, 255); 
+            paint.anti_alias = true; 
+
+            let stroke = tiny_skia::Stroke {
+                width: 1.0,
+                ..Default::default()
+            };
+
+            let mut path_builder = tiny_skia::PathBuilder::new();
+            for s in response.segments.iter() {
+                // Координаты передаем как есть, трансформация сделает всё сама
+                path_builder.move_to(s.from.x as f32, s.from.y as f32);
+                path_builder.line_to(s.to.x as f32, s.to.y as f32);
+            }
+
+            // Рисуем все линии одной командой с применением трансформации
+            if let Some(path) = path_builder.finish() {
+                pixmap.stroke_path(&path, &paint, &stroke, transform, None);
+            }
+
+            // 4. Передача в UI-поток
             let expanded = response.expanded;
 
-            // 3. Возвращаемся в UI-поток для обновления интерфейса
             let _ = slint::invoke_from_event_loop(move || {
-                // Проверяем, не устарел ли этот запрос
-                // (пользователь мог уже сдвинуть ползунок еще раз, пока мы считали)
                 let id_guard = request_id_clone.lock().unwrap();
                 if *id_guard != current_id {
-                    return; // Отбрасываем устаревший результат
+                    return;
                 }
                 drop(id_guard);
 
                 if let Some(ui) = ui_weak_clone.upgrade() {
-                    ui.set_path_commands(path_commands.into());
+                    let image = slint::Image::from_rgba8(pixel_buffer);
+                    ui.set_canvas_image(image);
                     ui.set_expanded_text(expanded.into());
                 }
             });
+            
             let elapsed = start.elapsed();
             info!("Prepare for draw by {elapsed:?}");
         });

@@ -87,11 +87,11 @@ fn interpret(path: &str, angle: f64) -> Result<Vec<Segment>, Vec<io::Error>> {
     if !err.is_empty() {
         return Err(err);
     }
-    normalize_segments(&mut segments);
+    // normalize_segments(&mut segments);
     Ok(segments)
 }
 
-fn normalize_segments(segments: &mut Vec<Segment>) {
+/* fn normalize_segments(segments: &mut Vec<Segment>) {
     if segments.is_empty() {
         return;
     }
@@ -125,3 +125,4 @@ fn normalize_segments(segments: &mut Vec<Segment>) {
         s.to.y = (s.to.y - min_y) * scale + offset_y;
     }
 }
+ */

@@ -39,7 +39,8 @@ export component AppWindow inherits Window {
 
     // in property <[Line]> lines: [];
     in property <string> expanded-text: "";
-    in property <string> path-commands: "";
+    // in property <string> path-commands: "";
+    in property <image> canvas-image;
 
     callback update-request();
 
@@ -309,21 +310,19 @@ export component AppWindow inherits Window {
             }
         }
 
-                canvas := Rectangle {
+        // --- Холст для отрисовки ---
+        canvas := Rectangle {
             background: Palette.background;
             horizontal-stretch: 1;
             vertical-stretch: 1;
             clip: true;
 
-            // Один Path для всех линий
-            Path {
-                stroke: Palette.foreground;
-                stroke-width: 1px;
-
-                commands: root.path-commands;
-                
-                viewbox-width: 1000;
-                viewbox-height: 1000;
+            // Просто выводим готовую картинку
+            Image {
+                source: root.canvas-image;
+                width: 100%;
+                height: 100%;
+                // image-fit: contain; // Если нужно сохранять пропорции
             }
         }
     }
