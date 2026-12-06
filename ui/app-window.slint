@@ -1,0 +1,301 @@
+/*
+Отлично. Давай будем действовать последовательно.
+Для начала сделаем, чтобы на панели отображалось построенное дерево.
+Нужно, чтобы при любом изменении в UI (ручной ввод, изменение ручек) формировался объект типа Request и передавался в функцию `fn interpret(request: &Request) -> Response;`
+Объекты Request & Response приложил.
+*/
+
+import {
+    VerticalBox,
+    HorizontalBox,
+    Slider,
+    LineEdit,
+    ComboBox,
+    ScrollView,
+    Palette,
+} from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    title: "L-system";
+    min-width: 640px;
+    min-height: 480px;
+
+    in property <[string]> preset-names: [
+        "-",
+        "Koch Snowflake",
+        "Sierpinski Triangle",
+        "Dragon Curve",
+        "Fractal Plant",
+        "Hilbert Curve",
+        "Lévy C Curve",
+    ];
+
+    // 1. Объявляем in-out свойства для хранения состояния
+    in-out property <string> axiom-text: "F";
+    in-out property <string> rule1-from: "F";
+    in-out property <string> rule1-to: "FF";
+    in-out property <string> rule2-from: "";
+    in-out property <string> rule2-to: "";
+    in-out property <string> rule3-from: "";
+    in-out property <string> rule3-to: "";
+
+    HorizontalLayout {
+        Rectangle {
+            width: 320px;
+            background: Palette.alternate-background;
+
+            ScrollView {
+                VerticalBox {
+                    padding: 16px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "L-system";
+                        font-size: 20px;
+                        font-weight: 700;
+                        color: Palette.alternate-foreground;
+                    }
+
+                    // --- Preset ---
+                    VerticalBox {
+                        spacing: 4px;
+
+                        Text {
+                            text: "Preset";
+                            color: Palette.alternate-foreground;
+                        }
+
+                        ComboBox {
+                            model: root.preset-names;
+                            current-index: 0;
+
+                            // 2. Обрабатываем выбор пресета
+                            selected(value) => {
+                                 if (value == root.preset-names[0]) { // Levy
+                                    root.axiom-text = "F";
+                                    root.rule1-from = "F";
+                                    root.rule1-to = "FF";
+                                    root.rule2-from = "";
+                                    root.rule2-to = "";
+                                    root.rule3-from = "";
+                                    root.rule3-to = "";
+                                } else if (value == root.preset-names[1]) { // Koch
+                                    root.axiom-text = "F++F++F";
+                                    root.rule1-from = "F";
+                                    root.rule1-to = "F-F++F-F";
+                                    root.rule2-from = "";
+                                    root.rule2-to = "";
+                                    root.rule3-from = "";
+                                    root.rule3-to = "";
+                                } else if (value == root.preset-names[2]) { // Sierpinski
+                                    root.axiom-text = "F-G-G";
+                                    root.rule1-from = "F";
+                                    root.rule1-to = "F-G+F+G-F";
+                                    root.rule2-from = "G";
+                                    root.rule2-to = "GG";
+                                    root.rule3-from = "";
+                                    root.rule3-to = "";
+                                } else if (value == root.preset-names[3]) { // Dragon
+                                    root.axiom-text = "F";
+                                    root.rule1-from = "F";
+                                    root.rule1-to = "F+G";
+                                    root.rule2-from = "G";
+                                    root.rule2-to = "F-G";
+                                    root.rule3-from = "";
+                                    root.rule3-to = "";
+                                } else if (value == root.preset-names[4]) { // Plant
+                                    root.axiom-text = "X";
+                                    root.rule1-from = "X";
+                                    root.rule1-to = "F+[[X]-X]-F[-FX]+X";
+                                    root.rule2-from = "F";
+                                    root.rule2-to = "FF";
+                                    root.rule3-from = "";
+                                    root.rule3-to = "";
+                                } else if (value == root.preset-names[5]) { // Hilbert
+                                    root.axiom-text = "A";
+                                    root.rule1-from = "A";
+                                    root.rule1-to = "-BF+AFA+FB-";
+                                    root.rule2-from = "B";
+                                    root.rule2-to = "+AF-BFB-FA+";
+                                    root.rule3-from = "";
+                                    root.rule3-to = "";
+                                } else if (value == root.preset-names[6]) { // Levy
+                                    root.axiom-text = "F";
+                                    root.rule1-from = "F";
+                                    root.rule1-to = "+F--F+";
+                                    root.rule2-from = "";
+                                    root.rule2-to = "";
+                                    root.rule3-from = "";
+                                    root.rule3-to = "";
+                                }
+                            }
+                        }
+                    }
+
+                    // --- Axiom ---
+                    VerticalBox {
+                        spacing: 4px;
+
+                        Text {
+                            text: "Axiom";
+                            color: Palette.alternate-foreground;
+                        }
+                        // 3. Привязываем текст через <=>
+                        LineEdit {
+                            text <=> root.axiom-text;
+                            font-family: "monospace";
+                        }
+                    }
+
+                    // --- Rules ---
+                    Text {
+                        text: "Rules";
+                        color: Palette.alternate-foreground;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        LineEdit {
+                            width: 40px;
+                            text <=> root.rule1-from;
+                            font-family: "monospace";
+                        }
+
+                        Text {
+                            text: "→";
+                            vertical-alignment: center;
+                            color: Palette.alternate-foreground;
+                        }
+
+                        LineEdit {
+                            text <=> root.rule1-to;
+                            font-family: "monospace";
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        LineEdit {
+                            width: 40px;
+                            text <=> root.rule2-from;
+                            font-family: "monospace";
+                        }
+
+                        Text {
+                            text: "→";
+                            vertical-alignment: center;
+                            color: Palette.alternate-foreground;
+                        }
+
+                        LineEdit {
+                            text <=> root.rule2-to;
+                            font-family: "monospace";
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        LineEdit {
+                            width: 40px;
+                            text <=> root.rule3-from;
+                            font-family: "monospace";
+                        }
+
+                        Text {
+                            text: "→";
+                            vertical-alignment: center;
+                            color: Palette.alternate-foreground;
+                        }
+
+                        LineEdit {
+                            text <=> root.rule3-to;
+                            font-family: "monospace";
+                        }
+                    }
+
+                    // --- Angle ---
+                VerticalBox {
+                        spacing: 4px;
+
+                        Text {
+                            text: "Angle, degrees: \{round(angle-slider.value)}";
+                        }
+
+                        angle-slider := Slider {
+                            minimum: 0;
+                            maximum: 180;
+                            step: 0.5;
+                            value: 60;
+                        }
+                    }
+
+                    // --- Initial angle ---
+                VerticalBox {
+                        spacing: 4px;
+
+                        Text {
+                            text: "Initial angle, degrees: \{round(initial-angle-slider.value)}";
+                        }
+
+                        initial-angle-slider := Slider {
+                            minimum: -180;
+                            maximum: 180;
+                            step: 1;
+                            value: 0;
+                        }
+                    }
+
+                    // --- Iterations ---
+                VerticalBox {
+                        spacing: 4px;
+
+                        Text {
+                            text: "Iterations: \{round(iterations-slider.value)}";
+                        }
+
+                        iterations-slider := Slider {
+                            minimum: 0;
+                            maximum: 10;
+                            step: 1;
+                            value: 4;
+                        }
+                    }
+
+                    // --- Status ---
+                Text {
+                        text: "Ready (layout only)";
+                        color: #555555;
+                    }
+
+                    // --- Expanded string placeholder ---
+                Rectangle {
+                        height: 100px;
+                        background: white;
+                        border-radius: 4px;
+                        border-width: 1px;
+                        border-color: #dddddd;
+
+                        ScrollView {
+                            Text {
+                                text: "(expanded string will appear here)";
+                                font-family: "monospace";
+                                font-size: 12px;
+                                wrap: word-wrap;
+                                color: #333333;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            background: Palette.background;
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+        }
+    }
+}
