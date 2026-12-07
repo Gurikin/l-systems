@@ -43,5 +43,6 @@ loggers:
   l_systems::*:
     level: info
     appenders:
+      - stdout
       - file
     additive: false # Отключает передачу логов в root (чтобы не дублировать в stdout)

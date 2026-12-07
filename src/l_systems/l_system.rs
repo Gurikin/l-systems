@@ -1,6 +1,6 @@
-use std::{collections::VecDeque, io};
+use std::{collections::VecDeque, io, time::Instant};
 
-use log::debug;
+use log::{trace};
 
 use crate::models::{point::*, request::Request, response::Response, segment::Segment, state::*};
 
@@ -15,7 +15,7 @@ impl State for StateStruct {
         let radians = self.heading.to_radians();
         let x = self.point.x + radians.cos();
         let y = self.point.y + radians.sin();
-        debug!("New Point: {},{}", x, y);
+        trace!("New Point: {},{}", x, y);
         StateStruct::new(Point::new(x, y), self.heading)
     }
 
@@ -45,8 +45,14 @@ pub fn expand(request: &Request) -> String {
 }
 
 pub fn render(request: &Request) -> Result<Response, Vec<io::Error>> {
+    let start_render = Instant::now();
+
     let expanded = expand(request);
-    match interpret(&expanded, request.get_angle()) {
+    let interpret = interpret(&expanded, request.get_angle());
+
+    let ellapsed_render = start_render.elapsed();
+    trace!("Render time = {ellapsed_render:?}");
+    match interpret {
         Ok(res) => Ok(Response::new(expanded, res)),
         Err(res) => Err(res),
     }
@@ -82,7 +88,7 @@ fn interpret(path: &str, angle: f64) -> Result<Vec<Segment>, Vec<io::Error>> {
             }
             _ => {}
         }
-        debug!("State: {:?}", state);
+        trace!("State: {:?}", state);
     });
     if !err.is_empty() {
         return Err(err);

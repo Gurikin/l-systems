@@ -1,3 +1,5 @@
+// #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -5,7 +7,7 @@ use std::{
 };
 
 use l_systems::{l_systems::l_system::render, models::request::Request};
-use log::{debug, info};
+use log::{debug, info, trace};
 
 slint::include_modules!();
 
@@ -63,13 +65,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             let response = response.unwrap();
-            debug!("Response = {:?}", response);
+            trace!("Response = {:?}", response);
             info!("Response.segments count = {}", response.segments.len());
 
             // --- СОЗДАНИЕ ИЗОБРАЖЕНИЯ ---
             let width = 1000u32;
             let height = 1000u32;
             
+            let start_pixel_buffer = Instant::now();
             let mut pixel_buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
             let mut pixmap = tiny_skia::PixmapMut::from_bytes(
                 pixel_buffer.make_mut_bytes(),
@@ -78,8 +81,11 @@ fn main() -> Result<(), slint::PlatformError> {
             ).unwrap();
 
             pixmap.fill(tiny_skia::Color::TRANSPARENT);
+            let ellapsed_pixel_buffer = start_pixel_buffer.elapsed();
+            debug!("Pixel filling time = {ellapsed_pixel_buffer:?}");
 
             // 1. Вычисляем Bounding Box (границы рисунка) за один проход
+            let scale_calc_time = Instant::now();
             let mut min_x = f32::MAX;
             let mut min_y = f32::MAX;
             let mut max_x = f32::MIN;
@@ -100,7 +106,7 @@ fn main() -> Result<(), slint::PlatformError> {
             // Защита от деления на ноль (если нарисована только одна точка)
             let w = (max_x - min_x).max(0.001);
             let h = (max_y - min_y).max(0.001);
-
+            
             // 2. Вычисляем масштаб и смещение (с отступами)
             let margin = 20.0;
             let avail_w = width as f32 - margin * 2.0;
@@ -108,6 +114,7 @@ fn main() -> Result<(), slint::PlatformError> {
             
             // Находим коэффициент масштабирования, чтобы рисунок поместился целиком
             let scale = (avail_w / w).min(avail_h / h);
+            // let scale = 1.0;
             
             let cx = width as f32 / 2.0;
             let cy = height as f32 / 2.0;
@@ -122,6 +129,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 -bx * scale + cx, 
                 by * scale + cy
             );
+            let scale_calc_time_ellapsed = scale_calc_time.elapsed();
+            debug!("Scale calc time = {scale_calc_time_ellapsed:?}");
 
             // 3. Отрисовка (Один PathBuilder для всех линий!)
             let mut paint = tiny_skia::Paint::default();
@@ -129,9 +138,11 @@ fn main() -> Result<(), slint::PlatformError> {
             paint.anti_alias = true; 
 
             let stroke = tiny_skia::Stroke {
-                width: 1.0,
+                width: 0.0,
                 ..Default::default()
             };
+
+            let path_build_time = Instant::now();
 
             let mut path_builder = tiny_skia::PathBuilder::new();
             for s in response.segments.iter() {
@@ -144,8 +155,11 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(path) = path_builder.finish() {
                 pixmap.stroke_path(&path, &paint, &stroke, transform, None);
             }
+            let path_builder_time_ellapsed = path_build_time.elapsed();
+            debug!("Path Build time = {path_builder_time_ellapsed:?}");
 
             // 4. Передача в UI-поток
+            let ui_stream_time = Instant::now();
             let expanded = response.expanded;
 
             let _ = slint::invoke_from_event_loop(move || {
@@ -161,13 +175,18 @@ fn main() -> Result<(), slint::PlatformError> {
                     ui.set_expanded_text(expanded.into());
                 }
             });
+            let ui_stream_time_ellapsed = ui_stream_time.elapsed();
+            debug!("UI Stream Time = {ui_stream_time_ellapsed:?}");
             
             let elapsed = start.elapsed();
             info!("Prepare for draw by {elapsed:?}");
         });
     });
 
+    let update_request_time = Instant::now();
     ui.invoke_update_request();
+    let update_request_time_elapsed = update_request_time.elapsed();
+    info!("Update Request Time {update_request_time_elapsed:?}");
 
     ui.run()
 }
