@@ -37,10 +37,9 @@ export component AppWindow inherits Window {
     in-out property <float> iterations <=> iterations-slider.value;
     in-out property <float> initial-angle <=> initial-angle-slider.value;
 
-    // in property <[Line]> lines: [];
     in property <string> expanded-text: "";
-    // in property <string> path-commands: "";
     in property <image> canvas-image;
+    in-out property <angle> view-rotation: initial-angle-slider.value * 1deg;
 
     callback update-request();
 
@@ -53,7 +52,6 @@ export component AppWindow inherits Window {
     changed rule3-to => { root.update-request(); }
     changed angle => { root.update-request(); }
     changed iterations => { root.update-request(); }
-    changed initial-angle => { root.update-request(); }
 
     HorizontalLayout {
         Rectangle {
@@ -241,7 +239,7 @@ export component AppWindow inherits Window {
                         spacing: 4px;
 
                         Text {
-                            text: "Angle, degrees: \{round(angle-slider.value)}";
+                            text: "Angle, degrees: \{angle-slider.value.to-fixed(1)}";
                             color: Palette.alternate-foreground;
                         }
 
@@ -250,6 +248,10 @@ export component AppWindow inherits Window {
                             maximum: 180;
                             step: 0.5;
                             value: 60.0;
+                            changed(val) => {
+                                // Round to 0.5
+                                self.value = Math.round(val * 2) / 2;
+                            }
                         }
                     }
 
@@ -257,7 +259,7 @@ export component AppWindow inherits Window {
                         spacing: 4px;
 
                         Text {
-                            text: "Initial Angle, degrees: \{round(initial-angle-slider.value)}";
+                            text: "Initial Angle, degrees: \{initial-angle-slider.value.to-fixed(1)}";
                             color: Palette.alternate-foreground;
                         }
 
@@ -266,6 +268,10 @@ export component AppWindow inherits Window {
                             maximum: 180;
                             step: 0.5;
                             value: 0.0;
+                            changed(val) => {
+                                // Round to 0.5
+                                self.value = Math.round(val * 2) / 2;
+                            }
                         }
                     }
 
@@ -282,6 +288,10 @@ export component AppWindow inherits Window {
                             maximum: 10.0;
                             step: 1.0;
                             value: 1.0;
+                            changed(val) => {
+                                // round to 1.0
+                                self.value = Math.round(val);
+                            }
                         }
                     }
 
@@ -324,8 +334,9 @@ export component AppWindow inherits Window {
                 height: 100%;
                 // image-fit: contain; // Если нужно сохранять пропорции
                 cache-rendering-hint: true;
+                transform-rotation: root.view-rotation;
+                transform-origin: {x: self.width / 2.0, y: self.height / 2.0};
             }
-            
         }
     }
 

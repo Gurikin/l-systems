@@ -61,9 +61,11 @@ fn ui_control(request: Request, current_id: i32, ui_weak_clone: slint::Weak<AppW
     let response = response.unwrap();
     trace!("Response = {:?}", response);
     info!("Response.segments count = {}", response.segments.len());
+
+    // Create image canvas
+    let start_pixel_buffer = Instant::now();
     let width = 2000u32;
     let height = 2000u32;
-    let start_pixel_buffer = Instant::now();
     let mut pixel_buffer =
         slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
     let mut pixmap =
@@ -72,6 +74,8 @@ fn ui_control(request: Request, current_id: i32, ui_weak_clone: slint::Weak<AppW
     pixmap.fill(tiny_skia::Color::TRANSPARENT);
     let ellapsed_pixel_buffer = start_pixel_buffer.elapsed();
     debug!("Pixel filling time = {ellapsed_pixel_buffer:?}");
+    
+    // Calc scale for image
     let scale_calc_time = Instant::now();
     let mut min_x = f32::MAX;
     let mut min_y = f32::MAX;
@@ -108,6 +112,8 @@ fn ui_control(request: Request, current_id: i32, ui_weak_clone: slint::Weak<AppW
     );
     let scale_calc_time_ellapsed = scale_calc_time.elapsed();
     debug!("Scale calc time = {scale_calc_time_ellapsed:?}");
+
+    // Build path for image
     let path_build_time = Instant::now();
     let max_depth = response.segments.iter().map(|s| s.depth).max().unwrap_or(0);
     let mut path_builders: Vec<tiny_skia::PathBuilder> = (0..=max_depth)
