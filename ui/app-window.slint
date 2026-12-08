@@ -328,4 +328,12 @@ export component AppWindow inherits Window {
             
         }
     }
+
+    public function set-light-theme() {
+        Palette.color-scheme = ColorScheme.light;
+    }
+
+    public function set-dark-theme() {
+        Palette.color-scheme = ColorScheme.dark;
+    }
 }

@@ -32,7 +32,7 @@ appenders:
 
 # Корневая настройка (применяется ко всем логам по умолчанию)
 root:
-  level: info
+  level: debug
   appenders:
     - stdout
     - file
@@ -41,7 +41,7 @@ root:
 loggers:
   # Для вашего модуля (например, crate::models) установим более подробный уровень
   l_systems::*:
-    level: info
+    level: debug
     appenders:
       - stdout
       - file
