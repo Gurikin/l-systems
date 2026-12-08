@@ -1,10 +1,3 @@
-/*
-Отлично. Давай будем действовать последовательно.
-Для начала сделаем, чтобы на панели отображалось построенное дерево.
-Нужно, чтобы при любом изменении в UI (ручной ввод, изменение ручек) формировался объект типа Request и передавался в функцию `fn interpret(request: &Request) -> Response;`
-Объекты Request & Response приложил.
-*/
-
 import {
     VerticalBox,
     HorizontalBox,
@@ -17,9 +10,10 @@ import {
 
 export component AppWindow inherits Window {
     title: "L-system";
-    min-width: 640px;
-    min-height: 480px;
+    min-width: 800px;
+    min-height: 600px;
 
+    // 1. Добавили "-" первым элементом
     in property <[string]> preset-names: [
         "-",
         "Koch Snowflake",
@@ -27,17 +21,39 @@ export component AppWindow inherits Window {
         "Dragon Curve",
         "Fractal Plant",
         "Hilbert Curve",
-        "Lévy C Curve",
+        "Bush"
     ];
 
-    // 1. Объявляем in-out свойства для хранения состояния
-    in-out property <string> axiom-text: "F";
+    in-out property <string> axiom-text: "FX";
     in-out property <string> rule1-from: "F";
-    in-out property <string> rule1-to: "FF";
-    in-out property <string> rule2-from: "";
-    in-out property <string> rule2-to: "";
+    in-out property <string> rule1-to: "F";
+    in-out property <string> rule2-from: "X";
+    in-out property <string> rule2-to: "F+FX";
     in-out property <string> rule3-from: "";
     in-out property <string> rule3-to: "";
+
+    // 1. Используем двустороннюю привязку (<=>) для надежности
+    in-out property <float> angle <=> angle-slider.value;
+    in-out property <float> iterations <=> iterations-slider.value;
+    in-out property <float> initial-angle <=> initial-angle-slider.value;
+
+    // in property <[Line]> lines: [];
+    in property <string> expanded-text: "";
+    // in property <string> path-commands: "";
+    in property <image> canvas-image;
+
+    callback update-request();
+
+    changed axiom-text => { root.update-request(); }
+    changed rule1-from => { root.update-request(); }
+    changed rule1-to => { root.update-request(); }
+    changed rule2-from => { root.update-request(); }
+    changed rule2-to => { root.update-request(); }
+    changed rule3-from => { root.update-request(); }
+    changed rule3-to => { root.update-request(); }
+    changed angle => { root.update-request(); }
+    changed iterations => { root.update-request(); }
+    changed initial-angle => { root.update-request(); }
 
     HorizontalLayout {
         Rectangle {
@@ -56,7 +72,6 @@ export component AppWindow inherits Window {
                         color: Palette.alternate-foreground;
                     }
 
-                    // --- Preset ---
                     VerticalBox {
                         spacing: 4px;
 
@@ -68,26 +83,19 @@ export component AppWindow inherits Window {
                         ComboBox {
                             model: root.preset-names;
                             current-index: 0;
-
-                            // 2. Обрабатываем выбор пресета
                             selected(value) => {
-                                 if (value == root.preset-names[0]) { // Levy
-                                    root.axiom-text = "F";
+                                if (value == root.preset-names[1]) { // Koch Snowflake
+                                    root.axiom-text = "F--F--F";
                                     root.rule1-from = "F";
-                                    root.rule1-to = "FF";
+                                    root.rule1-to = "F+F--F+F";
                                     root.rule2-from = "";
                                     root.rule2-to = "";
                                     root.rule3-from = "";
                                     root.rule3-to = "";
-                                } else if (value == root.preset-names[1]) { // Koch
-                                    root.axiom-text = "F++F++F";
-                                    root.rule1-from = "F";
-                                    root.rule1-to = "F-F++F-F";
-                                    root.rule2-from = "";
-                                    root.rule2-to = "";
-                                    root.rule3-from = "";
-                                    root.rule3-to = "";
-                                } else if (value == root.preset-names[2]) { // Sierpinski
+                                    root.angle = 60;
+                                    root.iterations = 4;
+                                    root.initial-angle = 90;
+                                } else if (value == root.preset-names[2]) { // Sierpinski Triangle
                                     root.axiom-text = "F-G-G";
                                     root.rule1-from = "F";
                                     root.rule1-to = "F-G+F+G-F";
@@ -95,7 +103,10 @@ export component AppWindow inherits Window {
                                     root.rule2-to = "GG";
                                     root.rule3-from = "";
                                     root.rule3-to = "";
-                                } else if (value == root.preset-names[3]) { // Dragon
+                                    root.angle = 120;
+                                    root.iterations = 5;
+                                    root.initial-angle = 90;
+                                } else if (value == root.preset-names[3]) { // Dragon Curve
                                     root.axiom-text = "F";
                                     root.rule1-from = "F";
                                     root.rule1-to = "F+G";
@@ -103,7 +114,10 @@ export component AppWindow inherits Window {
                                     root.rule2-to = "F-G";
                                     root.rule3-from = "";
                                     root.rule3-to = "";
-                                } else if (value == root.preset-names[4]) { // Plant
+                                    root.angle = 90;
+                                    root.iterations = 10;
+                                    root.initial-angle = 0;
+                                } else if (value == root.preset-names[4]) { // Fractal Plant
                                     root.axiom-text = "X";
                                     root.rule1-from = "X";
                                     root.rule1-to = "F+[[X]-X]-F[-FX]+X";
@@ -111,28 +125,36 @@ export component AppWindow inherits Window {
                                     root.rule2-to = "FF";
                                     root.rule3-from = "";
                                     root.rule3-to = "";
+                                    root.angle = 25;
+                                    root.iterations = 5;
+                                    root.initial-angle = 0;
                                 } else if (value == root.preset-names[5]) { // Hilbert
                                     root.axiom-text = "A";
                                     root.rule1-from = "A";
-                                    root.rule1-to = "-BF+AFA+FB-";
+                                    root.rule1-to = "+BF-AFA-FB+";
                                     root.rule2-from = "B";
-                                    root.rule2-to = "+AF-BFB-FA+";
+                                    root.rule2-to = "-AF+BFB+AF-";
                                     root.rule3-from = "";
                                     root.rule3-to = "";
-                                } else if (value == root.preset-names[6]) { // Levy
+                                    root.angle = 90;
+                                    root.iterations = 5;
+                                    root.initial-angle = 90;
+                                } else if (value == root.preset-names[6]) { // Bush
                                     root.axiom-text = "F";
                                     root.rule1-from = "F";
-                                    root.rule1-to = "+F--F+";
+                                    root.rule1-to = "FF+[+F-F-F]-[-F+F+F]";
                                     root.rule2-from = "";
                                     root.rule2-to = "";
                                     root.rule3-from = "";
                                     root.rule3-to = "";
+                                    root.angle = 22.5;
+                                    root.iterations = 4;
+                                    root.initial-angle = 0;
                                 }
                             }
                         }
                     }
 
-                    // --- Axiom ---
                     VerticalBox {
                         spacing: 4px;
 
@@ -140,14 +162,13 @@ export component AppWindow inherits Window {
                             text: "Axiom";
                             color: Palette.alternate-foreground;
                         }
-                        // 3. Привязываем текст через <=>
+
                         LineEdit {
                             text <=> root.axiom-text;
                             font-family: "monospace";
                         }
                     }
 
-                    // --- Rules ---
                     Text {
                         text: "Rules";
                         color: Palette.alternate-foreground;
@@ -216,75 +237,72 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // --- Angle ---
-                VerticalBox {
+                    VerticalBox {
                         spacing: 4px;
 
                         Text {
                             text: "Angle, degrees: \{round(angle-slider.value)}";
+                            color: Palette.alternate-foreground;
                         }
 
                         angle-slider := Slider {
                             minimum: 0;
                             maximum: 180;
                             step: 0.5;
-                            value: 60;
+                            value: 60.0;
                         }
                     }
 
-                    // --- Initial angle ---
-                VerticalBox {
+                    VerticalBox {
                         spacing: 4px;
 
                         Text {
-                            text: "Initial angle, degrees: \{round(initial-angle-slider.value)}";
+                            text: "Initial Angle, degrees: \{round(initial-angle-slider.value)}";
+                            color: Palette.alternate-foreground;
                         }
 
                         initial-angle-slider := Slider {
                             minimum: -180;
                             maximum: 180;
-                            step: 1;
-                            value: 0;
+                            step: 0.5;
+                            value: 0.0;
                         }
                     }
 
-                    // --- Iterations ---
-                VerticalBox {
+                    VerticalBox {
                         spacing: 4px;
 
                         Text {
                             text: "Iterations: \{round(iterations-slider.value)}";
+                            color: Palette.alternate-foreground;
                         }
 
                         iterations-slider := Slider {
-                            minimum: 0;
-                            maximum: 10;
-                            step: 1;
-                            value: 4;
+                            minimum: 0.0;
+                            maximum: 10.0;
+                            step: 1.0;
+                            value: 1.0;
                         }
                     }
 
-                    // --- Status ---
-                Text {
-                        text: "Ready (layout only)";
-                        color: #555555;
-                    }
-
-                    // --- Expanded string placeholder ---
-                Rectangle {
+                    Rectangle {
                         height: 100px;
-                        background: white;
+                        background: Palette.control-background;
                         border-radius: 4px;
                         border-width: 1px;
-                        border-color: #dddddd;
+                        border-color: Palette.border;
 
                         ScrollView {
-                            Text {
-                                text: "(expanded string will appear here)";
-                                font-family: "monospace";
-                                font-size: 12px;
-                                wrap: word-wrap;
-                                color: #333333;
+                            VerticalBox {
+                                padding: 8px;
+
+                                Text {
+                                    text: root.expanded-text;
+                                    font-family: "monospace";
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                    color: Palette.control-foreground;
+                                }
                             }
                         }
                     }
@@ -292,10 +310,30 @@ export component AppWindow inherits Window {
             }
         }
 
-        Rectangle {
+        // --- Холст для отрисовки ---
+        canvas := Rectangle {
             background: Palette.background;
             horizontal-stretch: 1;
             vertical-stretch: 1;
+            clip: true;
+
+            // Просто выводим готовую картинку
+            Image {
+                source: root.canvas-image;
+                width: 100%;
+                height: 100%;
+                // image-fit: contain; // Если нужно сохранять пропорции
+                cache-rendering-hint: true;
+            }
+            
         }
+    }
+
+    public function set-light-theme() {
+        Palette.color-scheme = ColorScheme.light;
+    }
+
+    public function set-dark-theme() {
+        Palette.color-scheme = ColorScheme.dark;
     }
 }

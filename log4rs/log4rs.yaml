@@ -1,0 +1,48 @@
+# Скорость проверки изменений в конфигурации (в секундах)
+refresh_rate: 30 seconds
+
+# Настройка приемников (appenders) логов
+appenders:
+  # Приемник для вывода в консоль (stdout)
+  stdout:
+    kind: console
+    encoder:
+      pattern: "{d(%Y-%m-%d %H:%M:%S)} [{l}] - {m}{n}"
+
+  # Приемник для записи в файл с ротацией
+  file:
+    kind: rolling_file
+    path: "log/l_systems.log"
+    append: true
+    encoder:
+      pattern: "{d(%Y-%m-%d %H:%M:%S)} [{l}] {f}:{L} - {m}{n}"
+    policy:
+      # Комбинированная политика (можно использовать одну)
+      kind: compound
+      trigger:
+        # Триггер: ротация при достижении 10 мегабайт
+        kind: size
+        limit: 10 mb
+      roller:
+        # Роллер: хранить до 5 архивных файлов
+        kind: fixed_window
+        pattern: "log/l_systems.{}.log.gz"
+        count: 5
+        base: 1
+
+# Корневая настройка (применяется ко всем логам по умолчанию)
+root:
+  level: debug
+  appenders:
+    - stdout
+    - file
+
+# Индивидуальные настройки для конкретных модулей
+loggers:
+  # Для вашего модуля (например, crate::models) установим более подробный уровень
+  l_systems::*:
+    level: debug
+    appenders:
+      - stdout
+      - file
+    additive: false # Отключает передачу логов в root (чтобы не дублировать в stdout)
