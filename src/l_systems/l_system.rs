@@ -1,10 +1,17 @@
-use std::{collections::VecDeque, io, time::Instant};
+use std::{
+    collections::HashMap,
+    io,
+    time::Instant,
+};
 
 use log::trace;
 
-use crate::models::{point::*, request::Request, response::Response, segment::Segment, state::*};
+use crate::{
+    l_systems::render_context::RenderContext,
+    models::{point::*, request::Request, state::*},
+};
 
-const MAX_EXPANDED_LENGTH: usize = 1000;
+const MAX_EXPAND_LENGTH: usize = 1000;
 
 pub trait State {
     fn forward(&self) -> StateStruct;
@@ -33,108 +40,86 @@ impl State for StateStruct {
     }
 }
 
-pub fn expand(request: &Request) -> String {
-    let mut current = request.get_axiom();
-    let rules = request.get_rules();
-    for _ in 0..request.get_iterations() {
-        let mut next = String::new();
-        for c in current.chars() {
-            next.push_str(rules.get(&c).unwrap_or(&c.to_string()));
-        }
-        current = next
-    }
-    current
-}
-
-pub fn render(request: &Request) -> Result<Response, Vec<io::Error>> {
+pub fn render_with_context(request: &Request, ctx: &mut RenderContext) {
     let start_render = Instant::now();
 
-    let mut expanded = expand(request);
-    let interpret = interpret(&expanded, request.get_angle());
+    let _ = expand_with_context(request, ctx);
 
     let ellapsed_render = start_render.elapsed();
     trace!("Render time = {ellapsed_render:?}");
-    if expanded.len() > MAX_EXPANDED_LENGTH {
-        expanded.truncate(MAX_EXPANDED_LENGTH);
-        expanded.push_str("...trancated");
+}
+
+fn expand_with_context(request: &Request, ctx: &mut RenderContext) -> Result<(), Vec<io::Error>> {
+    let axiom = request.get_axiom();
+    let rules = request.get_rules();
+    let max_iter = request.get_iterations() as usize;
+    let curr_iter = 0;
+    let mut errors: Vec<io::Error> = vec![];
+    for c in axiom.chars() {
+        if let Err(mut res) = interpret_with_context(&c, curr_iter, max_iter, &rules, ctx) {
+            errors.append(&mut res);
+        }
     }
-    match interpret {
-        Ok(res) => Ok(Response::new(expanded, res)),
-        Err(res) => Err(res),
+    if !errors.is_empty() {
+        Err(errors)
+    } else {
+        Ok(())
     }
 }
 
-fn interpret(path: &str, angle: f64) -> Result<Vec<Segment>, Vec<io::Error>> {
-    let mut segments: Vec<Segment> = vec![];
-    let mut stack: VecDeque<StateStruct> = VecDeque::new();
-    let mut state = StateStruct::new(Point::new(0.0, 0.0), 90.0);
-    let mut err: Vec<io::Error> = vec![];
-    path.chars().for_each(|ch| {
-        match ch {
+fn interpret_with_context(
+    curr_ch: &char,
+    curr_iteration: usize,
+    max_iterations: usize,
+    rules: &HashMap<char, String>,
+    ctx: &mut RenderContext,
+) -> Result<(), Vec<io::Error>> {
+    let mut errors: Vec<io::Error> = vec![];
+    if curr_iteration == max_iterations {
+        if ctx.expanded.len() < MAX_EXPAND_LENGTH {
+            ctx.expanded.push(*curr_ch);
+        }
+
+        match curr_ch {
             'F' | 'G' => {
-                let next = state.forward();
-                segments.push(Segment::new(
-                    state.point(),
-                    next.point(),
-                    stack.len() as i32,
-                ));
-                state = next;
+                let next = ctx.state.forward();
+                let depth = ctx.stack.len();
+                let pb = &mut ctx.builders[depth];
+                pb.move_to(ctx.state.point.x as f32, ctx.state.point.y as f32);
+                pb.line_to(next.point.x as f32, next.point.y as f32);
+                ctx.update_bbox(ctx.state.point.x, ctx.state.point.y, ctx.stack.len() as i32);
+                ctx.update_bbox(next.point.x, next.point.y, ctx.stack.len() as i32);
+                ctx.segments_count += 1;
+                ctx.state = next;
             }
-            '+' => state = state.turn(angle),
-            '-' => state = state.turn(-angle),
-            '[' => stack.push_back(state.clone()),
+            '+' => ctx.state = ctx.state.turn(ctx.angle),
+            '-' => ctx.state = ctx.state.turn(-ctx.angle),
+            '[' => ctx.stack.push_back(ctx.state.clone()),
             ']' => {
-                if stack.is_empty() {
-                    err.push(io::Error::new(
+                if ctx.stack.is_empty() {
+                    errors.push(io::Error::new(
                         io::ErrorKind::InvalidInput,
                         "Unbalanced ']': no matching '['",
                     ));
                 }
-                state = stack.pop_back().unwrap();
+                ctx.state = ctx.stack.pop_back().unwrap();
             }
             _ => {}
         }
-        trace!("State: {:?}", state);
-    });
-    if !err.is_empty() {
-        return Err(err);
+        trace!("State: {:?}", ctx.state);
+    } else {
+        if let Some(path) = rules.get(curr_ch) {
+            for req_ch in path.chars() {
+                let _ =
+                    interpret_with_context(&req_ch, curr_iteration + 1, max_iterations, rules, ctx);
+            }
+        } else {
+            let _ = interpret_with_context(curr_ch, curr_iteration + 1, max_iterations, rules, ctx);
+        };
     }
-    // normalize_segments(&mut segments);
-    Ok(segments)
-}
-
-/* fn normalize_segments(segments: &mut Vec<Segment>) {
-    if segments.is_empty() {
-        return;
-    }
-
-    let mut min_x = f64::MAX;
-    let mut min_y = f64::MAX;
-    let mut max_x = f64::MIN;
-    let mut max_y = f64::MIN;
-
-    for s in segments.iter() {
-        min_x = min_x.min(s.from.x).min(s.to.x);
-        min_y = min_y.min(s.from.y).min(s.to.y);
-        max_x = max_x.max(s.from.x).max(s.to.x);
-        max_y = max_y.max(s.from.y).max(s.to.y);
-    }
-
-    let w = max_x - min_x;
-    let h = max_y - min_y;
-    let max_dim = w.max(h).max(0.001); // Защита от деления на 0
-
-    // Масштабируем в квадрат 900x900 (чтобы остались отступы)
-    let scale = 900.0 / max_dim;
-
-    let offset_x = (1000.0 - w * scale) / 2.0;
-    let offset_y = (1000.0 - h * scale) / 2.0;
-
-    for s in segments.iter_mut() {
-        s.from.x = (s.from.x - min_x) * scale + offset_x;
-        s.from.y = (s.from.y - min_y) * scale + offset_y;
-        s.to.x = (s.to.x - min_x) * scale + offset_x;
-        s.to.y = (s.to.y - min_y) * scale + offset_y;
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
     }
 }
- */

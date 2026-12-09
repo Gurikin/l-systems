@@ -4,10 +4,16 @@
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
 use std::{
-    collections::HashMap, ops::{ControlFlow}, sync::{Arc, Mutex}, time::Instant,
+    collections::{HashMap, VecDeque},
+    ops::ControlFlow,
+    sync::{Arc, Mutex},
+    time::Instant,
 };
 
-use l_systems::{l_systems::l_system::render, models::request::Request};
+use l_systems::{
+    l_systems::{l_system::render_with_context, render_context::RenderContext},
+    models::{point::Point, request::Request, state::StateStruct},
+};
 use log::{debug, info, trace};
 
 slint::include_modules!();
@@ -49,101 +55,91 @@ fn update_request(ui_weak: &slint::Weak<AppWindow>, request_id: &Arc<Mutex<i32>>
     let ui = ui_weak.unwrap();
 
     let rules = get_rules_from_ui(&ui);
-    
+
     let request = make_request(ui, rules);
-    
+
     let (current_id, ui_weak_clone, request_id_clone) = update_request_id(ui_weak, request_id);
 
     std::thread::spawn(move || {
-        let _ = ui_control(request, current_id, ui_weak_clone, request_id_clone);
+        let _ = ui_control_with_context(request, current_id, ui_weak_clone, request_id_clone);
     });
 }
 
-fn ui_control(request: Request, current_id: i32, ui_weak_ref: slint::Weak<AppWindow>, request_id_ref: Arc<Mutex<i32>>) -> ControlFlow<()> {
+fn ui_control_with_context(
+    request: Request,
+    current_id: i32,
+    ui_weak_ref: slint::Weak<AppWindow>,
+    request_id_ref: Arc<Mutex<i32>>,
+) -> ControlFlow<()> {
     let start = Instant::now();
-    let response = render(&request);
-    if response.is_err() {
-        return ControlFlow::Break(());
-    }
-    let response = response.unwrap();
-    trace!("Response = {:?}", response);
-    info!("Response.segments count = {}", response.segments.len());
+
+    let state = StateStruct::new(Point::new(0.0, 0.0), 90.0);
+    let stack: VecDeque<StateStruct> = VecDeque::new();
+    let builders: Vec<tiny_skia::PathBuilder> = (0..=request.get_iterations())
+        .map(|_| tiny_skia::PathBuilder::new())
+        .collect();
+    let expanded = String::new();
+    let mut ctx = RenderContext {
+        angle: request.get_angle(),
+        state,
+        stack,
+        builders,
+        expanded,
+        min_x: f64::MAX,
+        min_y: f64::MAX,
+        max_x: f64::MIN,
+        max_y: f64::MIN,
+        max_depth: 0,
+        segments_count: 0,
+    };
+
+    render_with_context(&request, &mut ctx);
+
+    trace!("PathBuilders = {:?}", ctx.builders);
+
+    info!("Response.segments count = {}", ctx.segments_count);
 
     // Create image canvas
     let start_pixel_buffer = Instant::now();
-    let width = 4096u32;
-    let height = 4096u32;
-    let mut pixel_buffer =
-        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
+    let width = 8000u32;
+    let height = 8000u32;
+    let mut pixel_buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
     let mut pixmap =
-        tiny_skia::PixmapMut::from_bytes(pixel_buffer.make_mut_bytes(), width, height)
-            .unwrap();
+        tiny_skia::PixmapMut::from_bytes(pixel_buffer.make_mut_bytes(), width, height).unwrap();
     pixmap.fill(tiny_skia::Color::TRANSPARENT);
     let ellapsed_pixel_buffer = start_pixel_buffer.elapsed();
     debug!("Pixel filling time = {ellapsed_pixel_buffer:?}");
-    
-    // Calc scale for image
-    let scale_calc_time = Instant::now();
-    let mut min_x = f32::MAX;
-    let mut min_y = f32::MAX;
-    let mut max_x = f32::MIN;
-    let mut max_y = f32::MIN;
-    for s in response.segments.iter() {
-        let x1 = s.from.x as f32;
-        let y1 = s.from.y as f32;
-        let x2 = s.to.x as f32;
-        let y2 = s.to.y as f32;
 
-        min_x = min_x.min(x1).min(x2);
-        min_y = min_y.min(y1).min(y2);
-        max_x = max_x.max(x1).max(x2);
-        max_y = max_y.max(y1).max(y2);
-    }
-    let w = (max_x - min_x).max(0.001);
-    let h = (max_y - min_y).max(0.001);
+    let w = (ctx.max_x - ctx.min_x).max(0.001);
+    let h = (ctx.max_y - ctx.min_y).max(0.001);
     let margin = 20.0;
-    let avail_w = width as f32 - margin * 2.0;
-    let avail_h = height as f32 - margin * 2.0;
+    let avail_w = width as f64 - margin * 2.0;
+    let avail_h = height as f64 - margin * 2.0;
     let scale = (avail_w / w).min(avail_h / h);
-    let cx = width as f32 / 2.0;
-    let cy = height as f32 / 2.0;
-    let bx = min_x + w / 2.0;
-    let by = min_y + h / 2.0;
+    let cx = width as f64 / 2.0;
+    let cy = height as f64 / 2.0;
+    let bx = ctx.min_x + w / 2.0;
+    let by = ctx.min_y + h / 2.0;
     let transform = tiny_skia::Transform::from_row(
-        scale,
+        scale as f32,
         0.0,
         0.0,
-        -scale,
-        -bx * scale + cx,
-        by * scale + cy,
+        -scale as f32,
+        (-bx * scale + cx) as f32,
+        (by * scale + cy) as f32,
     );
-    let scale_calc_time_ellapsed = scale_calc_time.elapsed();
-    debug!("Scale calc time = {scale_calc_time_ellapsed:?}");
 
-    // Build path for image
     let path_build_time = Instant::now();
-    let max_depth = response.segments.iter().map(|s| s.depth).max().unwrap_or(0);
-    let mut path_builders: Vec<tiny_skia::PathBuilder> = (0..=max_depth)
-        .map(|_| tiny_skia::PathBuilder::new())
-        .collect();
-    for s in response.segments.iter() {
-        // Проверка на всякий случай, чтобы не выйти за границы массива
-        if s.depth >= 0 && s.depth <= max_depth {
-            let pb = &mut path_builders[s.depth as usize];
-            pb.move_to(s.from.x as f32, s.from.y as f32);
-            pb.line_to(s.to.x as f32, s.to.y as f32);
-        }
-    }
-    for (depth, pb) in path_builders.into_iter().enumerate() {
+    for (depth, pb) in ctx.builders.into_iter().enumerate() {
         if let Some(path) = pb.finish() {
             let mut paint = tiny_skia::Paint::default();
-            paint.set_color(segment_color(depth as i32, max_depth));
-            let width = segment_width(depth as i32, max_depth);
+            paint.set_color(segment_color(depth as i32, ctx.max_depth));
+            let width = segment_width(depth as i32, ctx.max_depth);
 
             // Для толстых линий сглаживание работает отлично
             // Для очень тонких (width < 1.0) его можно отключить для экономии времени
             paint.anti_alias = false;
-            
+
             let stroke = tiny_skia::Stroke {
                 width,
                 line_cap: tiny_skia::LineCap::Round, // Скругляем концы для красоты
@@ -156,8 +152,9 @@ fn ui_control(request: Request, current_id: i32, ui_weak_ref: slint::Weak<AppWin
     }
     let path_builder_time_ellapsed = path_build_time.elapsed();
     debug!("Path Build time = {path_builder_time_ellapsed:?}");
+
     let ui_stream_time = Instant::now();
-    let expanded = response.expanded;
+    let expanded = ctx.expanded;
     let _ = slint::invoke_from_event_loop(move || {
         let id_guard = request_id_ref.lock().unwrap();
         if *id_guard != current_id {
@@ -167,13 +164,6 @@ fn ui_control(request: Request, current_id: i32, ui_weak_ref: slint::Weak<AppWin
         drop(id_guard);
 
         if let Some(ui) = ui_weak_ref.upgrade() {
-            // После смены на экране изображения, старое не удаляется из памяти сразу
-            // Время жизни определить не удалось. Скорее всего тут кеш openGL
-            // Это может вести к временному перерасходу ОП
-            // Поэтому сначала обнуляем изображение
-            ui.set_canvas_image(slint::Image::default());
-
-            // А затем создаем новое
             let image = slint::Image::from_rgba8(pixel_buffer);
             ui.set_canvas_image(image);
             ui.set_expanded_text(expanded.into());
@@ -181,12 +171,17 @@ fn ui_control(request: Request, current_id: i32, ui_weak_ref: slint::Weak<AppWin
     });
     let ui_stream_time_ellapsed = ui_stream_time.elapsed();
     debug!("UI Stream Time = {ui_stream_time_ellapsed:?}");
+
     let elapsed = start.elapsed();
     info!("Prepare for draw by {elapsed:?}");
+
     ControlFlow::Continue(())
 }
 
-fn update_request_id(ui_weak: &slint::Weak<AppWindow>, request_id: &Arc<Mutex<i32>>) -> (i32, slint::Weak<AppWindow>, Arc<Mutex<i32>>) {
+fn update_request_id(
+    ui_weak: &slint::Weak<AppWindow>,
+    request_id: &Arc<Mutex<i32>>,
+) -> (i32, slint::Weak<AppWindow>, Arc<Mutex<i32>>) {
     let mut id_guard = request_id.lock().unwrap();
     *id_guard += 1;
     let current_id = *id_guard;
@@ -233,22 +228,30 @@ fn segment_color(depth: i32, max_depth: i32) -> tiny_skia::Color {
     let t = depth as f32 / max_depth as f32;
 
     let mix = |a: f32, b: f32| (a + (b - a) * t).round() as u8;
-    let alpha = mix(255.0, 100.0);
+    let alpha = mix(255.0, 200.0);
     trace!("Depth = {depth:?};\tMaxDepth = {max_depth:?};\tAlpha = {alpha:?}");
 
     tiny_skia::Color::from_rgba8(
-        mix(20.0, 74.0), //red
+        mix(20.0, 74.0),  //red
         mix(83.0, 222.0), //green
         mix(45.0, 128.0), //blue
-        alpha, //alpha
+        alpha,                 //alpha
     )
 }
 
 /// Вычисляет толщину линии в зависимости от глубины (от 0.1 до 0.45)
 fn segment_width(depth: i32, max_depth: i32) -> f32 {
     if max_depth == 0 {
+        return 0.2;
+    }
+    let t = depth as f32 / max_depth as f32;
+    0.6 - 0.4 * t
+}
+/* fn segment_width(depth: i32, max_depth: i32) -> f32 {
+    if max_depth == 0 {
         return 0.1;
     }
     let t = depth as f32 / max_depth as f32;
     0.45 - 0.37125 * t
 }
+ */

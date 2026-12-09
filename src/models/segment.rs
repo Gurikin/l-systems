@@ -1,6 +1,6 @@
 use crate::models::point::*;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Segment {
     pub from: Point,
     pub to: Point,
