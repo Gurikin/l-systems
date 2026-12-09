@@ -1,8 +1,10 @@
 use std::{collections::VecDeque, io, time::Instant};
 
-use log::{trace};
+use log::trace;
 
 use crate::models::{point::*, request::Request, response::Response, segment::Segment, state::*};
+
+const MAX_EXPANDED_LENGTH: usize = 1000;
 
 pub trait State {
     fn forward(&self) -> StateStruct;
@@ -47,11 +49,15 @@ pub fn expand(request: &Request) -> String {
 pub fn render(request: &Request) -> Result<Response, Vec<io::Error>> {
     let start_render = Instant::now();
 
-    let expanded = expand(request);
+    let mut expanded = expand(request);
     let interpret = interpret(&expanded, request.get_angle());
 
     let ellapsed_render = start_render.elapsed();
     trace!("Render time = {ellapsed_render:?}");
+    if expanded.len() > MAX_EXPANDED_LENGTH {
+        expanded.truncate(MAX_EXPANDED_LENGTH);
+        expanded.push_str("...trancated");
+    }
     match interpret {
         Ok(res) => Ok(Response::new(expanded, res)),
         Err(res) => Err(res),

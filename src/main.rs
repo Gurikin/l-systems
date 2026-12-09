@@ -4,7 +4,7 @@
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
 use std::{
-    collections::HashMap, ops::ControlFlow, sync::{Arc, Mutex}, time::Instant,
+    collections::HashMap, ops::{ControlFlow}, sync::{Arc, Mutex}, time::Instant,
 };
 
 use l_systems::{l_systems::l_system::render, models::request::Request};
@@ -157,7 +157,7 @@ fn ui_control(request: Request, current_id: i32, ui_weak_ref: slint::Weak<AppWin
     let path_builder_time_ellapsed = path_build_time.elapsed();
     debug!("Path Build time = {path_builder_time_ellapsed:?}");
     let ui_stream_time = Instant::now();
-    let mut expanded = response.expanded;
+    let expanded = response.expanded;
     let _ = slint::invoke_from_event_loop(move || {
         let id_guard = request_id_ref.lock().unwrap();
         if *id_guard != current_id {
@@ -176,7 +176,6 @@ fn ui_control(request: Request, current_id: i32, ui_weak_ref: slint::Weak<AppWin
             // А затем создаем новое
             let image = slint::Image::from_rgba8(pixel_buffer);
             ui.set_canvas_image(image);
-            expanded.truncate(1000);
             ui.set_expanded_text(expanded.into());
         }
     });
@@ -199,13 +198,12 @@ fn update_request_id(ui_weak: &slint::Weak<AppWindow>, request_id: &Arc<Mutex<i3
 }
 
 fn make_request(ui: AppWindow, rules: HashMap<char, String>) -> Request {
-    let request = Request::new(
+    Request::new(
         ui.get_axiom_text().to_string(),
         rules,
         ui.get_iterations() as i32,
         ui.get_angle() as f64,
-    );
-    request
+    )
 }
 
 fn get_rules_from_ui(ui: &AppWindow) -> HashMap<char, String> {
