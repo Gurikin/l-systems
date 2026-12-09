@@ -1,4 +1,7 @@
 // #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[cfg(feature = "dhat-heap")]
+#[global_allocator]
+static ALLOC: dhat::Alloc = dhat::Alloc;
 
 use std::{
     collections::HashMap, ops::ControlFlow, sync::{Arc, Mutex}, time::Instant,
@@ -10,8 +13,13 @@ use log::{debug, info, trace};
 slint::include_modules!();
 
 fn main() -> Result<(), slint::PlatformError> {
+    #[cfg(feature = "dhat-heap")]
+    let _profiler = dhat::Profiler::new_heap();
+
     log4rs::init_file("log4rs/log4rs.yaml", Default::default()).unwrap();
     info!("Start application L-Systems");
+
+    unsafe { std::env::set_var("SLINT_BACKEND", "winit-software") };
     let ui = AppWindow::new()?;
 
     ui_logic(&ui);
@@ -22,6 +30,7 @@ fn main() -> Result<(), slint::PlatformError> {
     info!("Update Request Time {update_request_time_elapsed:?}");
 
     ui.invoke_set_light_theme();
+    // slint::BackendSelector::new().require_d3d().select()?;
 
     ui.run()
 }
@@ -46,13 +55,11 @@ fn update_request(ui_weak: &slint::Weak<AppWindow>, request_id: &Arc<Mutex<i32>>
     let (current_id, ui_weak_clone, request_id_clone) = update_request_id(ui_weak, request_id);
 
     std::thread::spawn(move || {
-        if let ControlFlow::Break(_) = ui_control(request, current_id, ui_weak_clone, request_id_clone) {
-            return;
-        }
+        let _ = ui_control(request, current_id, ui_weak_clone, request_id_clone);
     });
 }
 
-fn ui_control(request: Request, current_id: i32, ui_weak_clone: slint::Weak<AppWindow>, request_id_clone: Arc<Mutex<i32>>) -> ControlFlow<()> {
+fn ui_control(request: Request, current_id: i32, ui_weak_ref: slint::Weak<AppWindow>, request_id_ref: Arc<Mutex<i32>>) -> ControlFlow<()> {
     let start = Instant::now();
     let response = render(&request);
     if response.is_err() {
@@ -64,8 +71,8 @@ fn ui_control(request: Request, current_id: i32, ui_weak_clone: slint::Weak<AppW
 
     // Create image canvas
     let start_pixel_buffer = Instant::now();
-    let width = 2000u32;
-    let height = 2000u32;
+    let width = 4096u32;
+    let height = 4096u32;
     let mut pixel_buffer =
         slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
     let mut pixmap =
@@ -131,12 +138,12 @@ fn ui_control(request: Request, current_id: i32, ui_weak_clone: slint::Weak<AppW
         if let Some(path) = pb.finish() {
             let mut paint = tiny_skia::Paint::default();
             paint.set_color(segment_color(depth as i32, max_depth));
+            let width = segment_width(depth as i32, max_depth);
 
             // Для толстых линий сглаживание работает отлично
             // Для очень тонких (width < 1.0) его можно отключить для экономии времени
-            paint.anti_alias = true;
-
-            let width = segment_width(depth as i32, max_depth);
+            paint.anti_alias = false;
+            
             let stroke = tiny_skia::Stroke {
                 width,
                 line_cap: tiny_skia::LineCap::Round, // Скругляем концы для красоты
@@ -150,18 +157,26 @@ fn ui_control(request: Request, current_id: i32, ui_weak_clone: slint::Weak<AppW
     let path_builder_time_ellapsed = path_build_time.elapsed();
     debug!("Path Build time = {path_builder_time_ellapsed:?}");
     let ui_stream_time = Instant::now();
-    let expanded = response.expanded;
+    let mut expanded = response.expanded;
     let _ = slint::invoke_from_event_loop(move || {
-        let id_guard = request_id_clone.lock().unwrap();
+        let id_guard = request_id_ref.lock().unwrap();
         if *id_guard != current_id {
             // ControlFlow::Break(-1);
             return;
         }
         drop(id_guard);
 
-        if let Some(ui) = ui_weak_clone.upgrade() {
+        if let Some(ui) = ui_weak_ref.upgrade() {
+            // После смены на экране изображения, старое не удаляется из памяти сразу
+            // Время жизни определить не удалось. Скорее всего тут кеш openGL
+            // Это может вести к временному перерасходу ОП
+            // Поэтому сначала обнуляем изображение
+            ui.set_canvas_image(slint::Image::default());
+
+            // А затем создаем новое
             let image = slint::Image::from_rgba8(pixel_buffer);
             ui.set_canvas_image(image);
+            expanded.truncate(1000);
             ui.set_expanded_text(expanded.into());
         }
     });
@@ -169,44 +184,10 @@ fn ui_control(request: Request, current_id: i32, ui_weak_clone: slint::Weak<AppW
     debug!("UI Stream Time = {ui_stream_time_ellapsed:?}");
     let elapsed = start.elapsed();
     info!("Prepare for draw by {elapsed:?}");
-
-
-    // --- СОЗДАНИЕ ИЗОБРАЖЕНИЯ ---
-
-
-
-    // 1. Вычисляем Bounding Box (границы рисунка) за один проход
-
-
-    // Защита от деления на ноль (если нарисована только одна точка)
-
-    // 2. Вычисляем масштаб и смещение (с отступами)
-
-    // Находим коэффициент масштабирования, чтобы рисунок поместился целиком
-    // let scale = 1.0;
-
-
-    // Создаем матрицу трансформации (масштабирование + центрирование + инверсия оси Y)
-    // В L-системах ось Y обычно идет вверх, а в картинках — вниз, поэтому sy = -scale
-
-    // 3. Отрисовка (Один PathBuilder для всех линий!)
-
-
-    // 2. Создаем отдельный PathBuilder для каждого уровня глубины
-
-    // 3. Группируем сегменты по глубине
-
-    // 4. Отрисовываем каждый уровень с его цветом и толщиной
-
-
-    // 4. Передача в UI-поток
-
-
     ControlFlow::Continue(())
 }
 
 fn update_request_id(ui_weak: &slint::Weak<AppWindow>, request_id: &Arc<Mutex<i32>>) -> (i32, slint::Weak<AppWindow>, Arc<Mutex<i32>>) {
-    // Увеличиваем ID запроса, чтобы отслеживать актуальность
     let mut id_guard = request_id.lock().unwrap();
     *id_guard += 1;
     let current_id = *id_guard;
@@ -218,7 +199,6 @@ fn update_request_id(ui_weak: &slint::Weak<AppWindow>, request_id: &Arc<Mutex<i3
 }
 
 fn make_request(ui: AppWindow, rules: HashMap<char, String>) -> Request {
-    // 2. Формируем Request
     let request = Request::new(
         ui.get_axiom_text().to_string(),
         rules,
@@ -229,7 +209,6 @@ fn make_request(ui: AppWindow, rules: HashMap<char, String>) -> Request {
 }
 
 fn get_rules_from_ui(ui: &AppWindow) -> HashMap<char, String> {
-    // 1. Собираем правила из текстовых полей
     let mut rules = HashMap::new();
     let r1f = ui.get_rule1_from().to_string();
     if !r1f.is_empty() {
@@ -267,7 +246,7 @@ fn segment_color(depth: i32, max_depth: i32) -> tiny_skia::Color {
     )
 }
 
-/// Вычисляет толщину линии в зависимости от глубины (от 0.3 до 0.05)
+/// Вычисляет толщину линии в зависимости от глубины (от 0.1 до 0.45)
 fn segment_width(depth: i32, max_depth: i32) -> f32 {
     if max_depth == 0 {
         return 0.1;

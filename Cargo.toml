@@ -6,8 +6,17 @@ edition = "2024"
 [dependencies]
 log = "0.4.35"
 log4rs = { version = "1.4.0", features = ["gzip"] }
-slint = "1.16"
-tiny-skia = "0.11" # Для удобной отрисовки линий в буфер
+slint = { version = "1.19.1", features = ["renderer-winit-software"]} #["renderer-femtovg-wgpu"] }
+tiny-skia = "0.12"
 
 [build-dependencies]
-slint-build = "1.16"
+slint-build = "1.19.1"
+
+[dev-dependencies]
+dhat = "0.3.3"
+
+[profile.release]
+debug = 1
+
+[features]
+dhat-heap = []
