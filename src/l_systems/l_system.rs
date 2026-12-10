@@ -84,6 +84,9 @@ fn interpret_with_context(
             'F' | 'G' => {
                 let next = ctx.state.forward();
                 let depth = ctx.stack.len();
+                for _ in ctx.builders.len()..=depth {
+                    ctx.builders.push(tiny_skia::PathBuilder::new());
+                }
                 let pb = &mut ctx.builders[depth];
                 pb.move_to(ctx.state.point.x as f32, ctx.state.point.y as f32);
                 pb.line_to(next.point.x as f32, next.point.y as f32);

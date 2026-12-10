@@ -101,8 +101,8 @@ fn ui_control_with_context(
 
     // Create image canvas
     let start_pixel_buffer = Instant::now();
-    let width = 8000u32;
-    let height = 8000u32;
+    let width = 4096u32;
+    let height = 4096u32;
     let mut pixel_buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
     let mut pixmap =
         tiny_skia::PixmapMut::from_bytes(pixel_buffer.make_mut_bytes(), width, height).unwrap();
@@ -245,7 +245,7 @@ fn segment_width(depth: i32, max_depth: i32) -> f32 {
         return 0.2;
     }
     let t = depth as f32 / max_depth as f32;
-    0.6 - 0.4 * t
+    0.6 - 0.3 * t
 }
 /* fn segment_width(depth: i32, max_depth: i32) -> f32 {
     if max_depth == 0 {
