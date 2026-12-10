@@ -15,6 +15,7 @@ use l_systems::{
     models::{point::Point, request::Request, state::StateStruct},
 };
 use log::{debug, info, trace};
+use tiny_skia::{LineCap, LineJoin, Paint, Path, PathBuilder, Stroke};
 
 slint::include_modules!();
 
@@ -25,7 +26,7 @@ fn main() -> Result<(), slint::PlatformError> {
     log4rs::init_file("log4rs/log4rs.yaml", Default::default()).unwrap();
     info!("Start application L-Systems");
 
-    unsafe { std::env::set_var("SLINT_BACKEND", "winit-software") };
+    unsafe { std::env::set_var("SLINT_BACKEND", "femtovg-wgpu") };
     let ui = AppWindow::new()?;
 
     ui_logic(&ui);
@@ -75,8 +76,11 @@ fn ui_control_with_context(
 
     let state = StateStruct::new(Point::new(0.0, 0.0), 90.0);
     let stack: VecDeque<StateStruct> = VecDeque::new();
-    let builders: Vec<tiny_skia::PathBuilder> = (0..=request.get_iterations())
-        .map(|_| tiny_skia::PathBuilder::new())
+    let builders: Vec<PathBuilder> = (0..=request.get_iterations())
+        .map(|_| PathBuilder::new())
+        .collect();
+    let paths: Vec<Vec<Path>> = (0..=request.get_iterations())
+        .map(|_| vec![])
         .collect();
     let expanded = String::new();
     let mut ctx = RenderContext {
@@ -84,11 +88,12 @@ fn ui_control_with_context(
         state,
         stack,
         builders,
+        paths,
         expanded,
-        min_x: f64::MAX,
-        min_y: f64::MAX,
-        max_x: f64::MIN,
-        max_y: f64::MIN,
+        min_x: f32::MAX,
+        min_y: f32::MAX,
+        max_x: f32::MIN,
+        max_y: f32::MIN,
         max_depth: 0,
         segments_count: 0,
     };
@@ -101,8 +106,8 @@ fn ui_control_with_context(
 
     // Create image canvas
     let start_pixel_buffer = Instant::now();
-    let width = 4096u32;
-    let height = 4096u32;
+    let width = 2048u32;
+    let height = 2048u32;
     let mut pixel_buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
     let mut pixmap =
         tiny_skia::PixmapMut::from_bytes(pixel_buffer.make_mut_bytes(), width, height).unwrap();
@@ -113,11 +118,11 @@ fn ui_control_with_context(
     let w = (ctx.max_x - ctx.min_x).max(0.001);
     let h = (ctx.max_y - ctx.min_y).max(0.001);
     let margin = 20.0;
-    let avail_w = width as f64 - margin * 2.0;
-    let avail_h = height as f64 - margin * 2.0;
+    let avail_w = width as f32 - margin * 2.0;
+    let avail_h = height as f32 - margin * 2.0;
     let scale = (avail_w / w).min(avail_h / h);
-    let cx = width as f64 / 2.0;
-    let cy = height as f64 / 2.0;
+    let cx = width as f32 / 2.0;
+    let cy = height as f32 / 2.0;
     let bx = ctx.min_x + w / 2.0;
     let by = ctx.min_y + h / 2.0;
     let transform = tiny_skia::Transform::from_row(
@@ -130,9 +135,9 @@ fn ui_control_with_context(
     );
 
     let path_build_time = Instant::now();
-    for (depth, pb) in ctx.builders.into_iter().enumerate() {
-        if let Some(path) = pb.finish() {
-            let mut paint = tiny_skia::Paint::default();
+    for (depth, pv) in ctx.paths.into_iter().enumerate() {
+        for path in pv {
+            let mut paint = Paint::default();
             paint.set_color(segment_color(depth as i32, ctx.max_depth));
             let width = segment_width(depth as i32, ctx.max_depth);
 
@@ -140,10 +145,10 @@ fn ui_control_with_context(
             // Для очень тонких (width < 1.0) его можно отключить для экономии времени
             paint.anti_alias = false;
 
-            let stroke = tiny_skia::Stroke {
+            let stroke = Stroke {
                 width,
-                line_cap: tiny_skia::LineCap::Round, // Скругляем концы для красоты
-                line_join: tiny_skia::LineJoin::Round, // Скругляем изломы
+                line_cap: LineCap::Round, // Скругляем концы для красоты
+                line_join: LineJoin::Round, // Скругляем изломы
                 ..Default::default()
             };
 
@@ -197,7 +202,7 @@ fn make_request(ui: AppWindow, rules: HashMap<char, String>) -> Request {
         ui.get_axiom_text().to_string(),
         rules,
         ui.get_iterations() as i32,
-        ui.get_angle() as f64,
+        ui.get_angle(),
     )
 }
 
@@ -235,17 +240,17 @@ fn segment_color(depth: i32, max_depth: i32) -> tiny_skia::Color {
         mix(20.0, 74.0),  //red
         mix(83.0, 222.0), //green
         mix(45.0, 128.0), //blue
-        alpha,                 //alpha
+        alpha,            //alpha
     )
 }
 
 /// Вычисляет толщину линии в зависимости от глубины (от 0.1 до 0.45)
 fn segment_width(depth: i32, max_depth: i32) -> f32 {
     if max_depth == 0 {
-        return 0.2;
+        return 0.1;
     }
     let t = depth as f32 / max_depth as f32;
-    0.6 - 0.3 * t
+    0.5 - 0.25 * t
 }
 /* fn segment_width(depth: i32, max_depth: i32) -> f32 {
     if max_depth == 0 {

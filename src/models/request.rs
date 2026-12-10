@@ -5,11 +5,11 @@ pub struct Request {
     axiom: String,
     rules: HashMap<char, String>,
     iterations: i32,
-    angle: f64,
+    angle: f32,
 }
 
 impl Request {
-    pub fn new(axiom: String, rules: HashMap<char, String>, iterations: i32, angle: f64) -> Self {
+    pub fn new(axiom: String, rules: HashMap<char, String>, iterations: i32, angle: f32) -> Self {
         Self {
             axiom,
             rules,
@@ -30,7 +30,7 @@ impl Request {
         self.iterations
     }
 
-    pub fn get_angle(&self) -> f64 {
+    pub fn get_angle(&self) -> f32 {
         self.angle
     }
 }

@@ -6,17 +6,18 @@ edition = "2024"
 [dependencies]
 log = "0.4.35"
 log4rs = { version = "1.4.0", features = ["gzip"] }
-slint = { version = "1.19.1", features = ["renderer-winit-software"]} #["renderer-femtovg-wgpu"] }
+slint = { version = "1.19.1", features = ["renderer-femtovg-wgpu"] } #["renderer-winit-software"]} #
 tiny-skia = "0.12"
+dhat = "0.3.3"
 
 [build-dependencies]
 slint-build = "1.19.1"
 
-[dev-dependencies]
-dhat = "0.3.3"
-
 [profile.release]
-debug = 1
+debug = false
+
+[profile.dev]
+debug = true
 
 [features]
 dhat-heap = []
