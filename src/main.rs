@@ -79,9 +79,7 @@ fn ui_control_with_context(
     let builders: Vec<PathBuilder> = (0..=request.get_iterations())
         .map(|_| PathBuilder::new())
         .collect();
-    let paths: Vec<Vec<Path>> = (0..=request.get_iterations())
-        .map(|_| vec![])
-        .collect();
+    let paths: Vec<Vec<Path>> = (0..=request.get_iterations()).map(|_| vec![]).collect();
     let expanded = String::new();
     let mut ctx = RenderContext {
         angle: request.get_angle(),
@@ -139,20 +137,21 @@ fn ui_control_with_context(
         for path in pv {
             let mut paint = Paint::default();
             paint.set_color(segment_color(depth as i32, ctx.max_depth));
+            // Сглаживание и качество изображения
+            // Ставим всё в true, т.к. без этого одноуровневые деревья с большим количеством элементов отображаются крайне плохо
+            paint.anti_alias = true;
+            paint.force_hq_pipeline = true;
+
             let width = segment_width(depth as i32, ctx.max_depth);
-
-            // Для толстых линий сглаживание работает отлично
-            // Для очень тонких (width < 1.0) его можно отключить для экономии времени
-            paint.anti_alias = false;
-
             let stroke = Stroke {
                 width,
-                line_cap: LineCap::Round, // Скругляем концы для красоты
+                line_cap: LineCap::Round,   // Скругляем концы для красоты
                 line_join: LineJoin::Round, // Скругляем изломы
                 ..Default::default()
             };
 
             pixmap.stroke_path(&path, &paint, &stroke, transform, None);
+            path.clear();
         }
     }
     let path_builder_time_ellapsed = path_build_time.elapsed();
@@ -247,10 +246,10 @@ fn segment_color(depth: i32, max_depth: i32) -> tiny_skia::Color {
 /// Вычисляет толщину линии в зависимости от глубины (от 0.1 до 0.45)
 fn segment_width(depth: i32, max_depth: i32) -> f32 {
     if max_depth == 0 {
-        return 0.1;
+        return 0.0;
     }
     let t = depth as f32 / max_depth as f32;
-    0.5 - 0.25 * t
+    0.6 - 0.3 * t
 }
 /* fn segment_width(depth: i32, max_depth: i32) -> f32 {
     if max_depth == 0 {

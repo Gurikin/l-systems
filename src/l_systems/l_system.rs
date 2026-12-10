@@ -97,7 +97,7 @@ fn interpret_with_context(
                 pb.line_to(next.point.x as f32, next.point.y as f32);
                 ctx.segments_count += 1;
                 ctx.state = next;
-                if pb.len() >= 200000 {
+                if pb.len() >= 500000 {
                     if let Some(path) = pb.clone().finish() {
                         ctx.paths[depth].push(path);
                     }
