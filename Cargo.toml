@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 log = "0.4.35"
 log4rs = { version = "1.4.0", features = ["gzip"] }
-slint = { version = "1.19.1", features = ["renderer-femtovg-wgpu"] } #["renderer-winit-software"]} #
+slint = { version = "1.19.1", features = ["renderer-software"]} #["renderer-winit-software"]} #["renderer-femtovg-wgpu"] } #
 tiny-skia = "0.12"
 dhat = "0.3.3"
 

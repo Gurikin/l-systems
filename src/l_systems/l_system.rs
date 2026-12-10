@@ -3,7 +3,10 @@ use std::{collections::HashMap, io, time::Instant};
 use log::trace;
 
 use crate::{
-    l_systems::render_context::RenderContext,
+    l_systems::render_context::{
+        RenderContext,
+        RenderMessage::{Bounds, Expanded, ImageChunk},
+    },
     models::{point::*, request::Request, state::*},
 };
 
@@ -18,8 +21,8 @@ pub trait State {
 impl State for StateStruct {
     fn forward(&self) -> StateStruct {
         let radians = self.heading.to_radians();
-        let x = self.point.x + radians.cos() as f32;
-        let y = self.point.y + radians.sin() as f32;
+        let x = self.point.x + radians.cos();
+        let y = self.point.y + radians.sin();
         trace!("New Point: {},{}", x, y);
         StateStruct::new(Point::new(x, y), self.heading)
     }
@@ -36,41 +39,91 @@ impl State for StateStruct {
     }
 }
 
-pub fn render_with_context(request: &Request, ctx: &mut RenderContext) {
+pub fn render_async(request: &Request, ctx: &mut RenderContext) {
     let start_render = Instant::now();
 
-    let _ = expand_with_context(request, ctx);
+    let axiom = request.get_axiom();
+    let curr_iter = 0;
+    let max_iter = request.get_iterations() as usize;
+    let rules = request.get_rules();
+    for c in axiom.chars() {
+        expand_async(c, curr_iter, max_iter, &rules, ctx);
+    }
+
+    let _ = ctx
+        .sender
+        .send(Bounds(ctx.min_x, ctx.min_y, ctx.max_x, ctx.max_y));
+
+    ctx.state = StateStruct::new(Point::new(0.0, 0.0), 90.0);
+    ctx.stack.clear();
+
+    for c in axiom.chars() {
+        let _ = interpret_async(c, curr_iter, max_iter, &rules, ctx);
+    }
+
+    for (depth, pb) in ctx.builders.iter_mut().enumerate() {
+        if let Some(path) = pb.clone().finish() {
+            let _ = ctx
+                .sender
+                .send(ImageChunk(depth as i32, ctx.max_depth, path));
+            pb.clear();
+        }
+    }
+
+    let _ = ctx
+        .sender
+        .send(Expanded(ctx.expanded.clone(), ctx.segments_count));
 
     let ellapsed_render = start_render.elapsed();
     trace!("Render time = {ellapsed_render:?}");
 }
 
-fn expand_with_context(request: &Request, ctx: &mut RenderContext) -> Result<(), Vec<io::Error>> {
-    let axiom = request.get_axiom();
-    let rules = request.get_rules();
-    let max_iter = request.get_iterations() as usize;
-    let curr_iter = 0;
-    let mut errors: Vec<io::Error> = vec![];
-    for c in axiom.chars() {
-        if let Err(mut res) = interpret_with_context(&c, curr_iter, max_iter, &rules, ctx) {
-            errors.append(&mut res);
+fn expand_async(
+    c: char,
+    curr_iteration: usize,
+    max_iterations: usize,
+    rules: &HashMap<char, String>,
+    ctx: &mut RenderContext,
+) {
+    if curr_iteration == max_iterations {
+        if ctx.expanded.len() < MAX_EXPAND_LENGTH {
+            ctx.expanded.push(c);
         }
-    }
-    for (depth, pb) in ctx.builders.iter_mut().enumerate() {
-        if let Some(path) = pb.clone().finish() {
-            ctx.paths[depth].push(path);
-            pb.clear();
+
+        match c {
+            'F' | 'G' => {
+                let next = ctx.state.forward();
+                let depth = ctx.stack.len();
+                // Обновляем границы
+                ctx.update_bbox(ctx.state.point.x, ctx.state.point.y, depth as i32);
+                ctx.update_bbox(next.point.x, next.point.y, depth as i32);
+
+                ctx.state = next;
+            }
+            '+' => ctx.state = ctx.state.turn(ctx.angle),
+            '-' => ctx.state = ctx.state.turn(-ctx.angle),
+            '[' => ctx.stack.push_back(ctx.state.clone()),
+            ']' => {
+                if let Some(s) = ctx.stack.pop_back() {
+                    ctx.state = s;
+                }
+            }
+            _ => {}
         }
-    }
-    if !errors.is_empty() {
-        Err(errors)
+        trace!("State: {:?}", ctx.state);
     } else {
-        Ok(())
+        if let Some(path) = rules.get(&c) {
+            for req_ch in path.chars() {
+                expand_async(req_ch, curr_iteration + 1, max_iterations, rules, ctx);
+            }
+        } else {
+            expand_async(c, curr_iteration + 1, max_iterations, rules, ctx);
+        };
     }
 }
 
-fn interpret_with_context(
-    curr_ch: &char,
+fn interpret_async(
+    curr_ch: char,
     curr_iteration: usize,
     max_iterations: usize,
     rules: &HashMap<char, String>,
@@ -78,28 +131,23 @@ fn interpret_with_context(
 ) -> Result<(), Vec<io::Error>> {
     let mut errors: Vec<io::Error> = vec![];
     if curr_iteration == max_iterations {
-        if ctx.expanded.len() < MAX_EXPAND_LENGTH {
-            ctx.expanded.push(*curr_ch);
-        }
-
         match curr_ch {
             'F' | 'G' => {
                 let next = ctx.state.forward();
                 let depth = ctx.stack.len();
                 for _ in ctx.builders.len()..=depth {
                     ctx.builders.push(tiny_skia::PathBuilder::new());
-                    ctx.paths.push(vec![]);
                 }
-                ctx.update_bbox(ctx.state.point.x, ctx.state.point.y, ctx.stack.len() as i32);
-                ctx.update_bbox(next.point.x, next.point.y, ctx.stack.len() as i32);
                 let pb = &mut ctx.builders[depth];
-                pb.move_to(ctx.state.point.x as f32, ctx.state.point.y as f32);
-                pb.line_to(next.point.x as f32, next.point.y as f32);
+                pb.move_to(ctx.state.point.x, ctx.state.point.y);
+                pb.line_to(next.point.x, next.point.y);
                 ctx.segments_count += 1;
                 ctx.state = next;
                 if pb.len() >= 500000 {
                     if let Some(path) = pb.clone().finish() {
-                        ctx.paths[depth].push(path);
+                        let _ = ctx
+                            .sender
+                            .send(ImageChunk(depth as i32, ctx.max_depth, path));
                     }
                     pb.clear();
                 }
@@ -120,13 +168,12 @@ fn interpret_with_context(
         }
         trace!("State: {:?}", ctx.state);
     } else {
-        if let Some(path) = rules.get(curr_ch) {
+        if let Some(path) = rules.get(&curr_ch) {
             for req_ch in path.chars() {
-                let _ =
-                    interpret_with_context(&req_ch, curr_iteration + 1, max_iterations, rules, ctx);
+                let _ = interpret_async(req_ch, curr_iteration + 1, max_iterations, rules, ctx);
             }
         } else {
-            let _ = interpret_with_context(curr_ch, curr_iteration + 1, max_iterations, rules, ctx);
+            let _ = interpret_async(curr_ch, curr_iteration + 1, max_iterations, rules, ctx);
         };
     }
     if errors.is_empty() {

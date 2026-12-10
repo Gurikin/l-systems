@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::mpsc::Sender};
 
 use tiny_skia::{Path, PathBuilder};
 
@@ -10,9 +10,9 @@ pub struct RenderContext {
     pub state: StateStruct,
     pub stack: VecDeque<StateStruct>,
     pub builders: Vec<PathBuilder>,
-    pub paths: Vec<Vec<Path>>,
     pub expanded: String,
     pub segments_count: usize,
+    pub sender: Sender<RenderMessage>,
 
     // Bounds for image
     pub min_x: f32,
@@ -31,4 +31,11 @@ impl RenderContext {
         self.max_y = self.max_y.max(y);
         self.max_depth = self.max_depth.max(depth);
     }
+}
+
+#[derive(Debug)]
+pub enum RenderMessage {
+    Bounds(f32, f32, f32, f32),
+    ImageChunk(i32, i32, Path),
+    Expanded(String, usize),
 }
