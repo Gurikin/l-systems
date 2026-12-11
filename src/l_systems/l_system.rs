@@ -11,6 +11,8 @@ use crate::{
 };
 
 const MAX_EXPAND_LENGTH: usize = 1000;
+const PATH_CHUNK_SIZE: usize = 500_000;
+
 
 pub trait State {
     fn forward(&self) -> StateStruct;
@@ -143,7 +145,7 @@ fn interpret_async(
                 pb.line_to(next.point.x, next.point.y);
                 ctx.segments_count += 1;
                 ctx.state = next;
-                if pb.len() >= 500000 {
+                if pb.len() >= PATH_CHUNK_SIZE {
                     if let Some(path) = pb.clone().finish() {
                         let _ = ctx
                             .sender
