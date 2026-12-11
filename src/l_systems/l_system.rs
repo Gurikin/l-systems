@@ -5,14 +5,18 @@ use log::trace;
 use crate::{
     l_systems::render_context::{
         RenderContext,
-        RenderMessage::{Bounds, Expanded, ImageChunk},
+        RenderMessage::{Bounds, Expanded, PathChunk as PathChunkMessage},
     },
-    models::{point::*, request::Request, state::*},
+    models::{
+        path_chunk::{PathChunk, SvgPathBuilder},
+        point::*,
+        request::Request,
+        state::*,
+    },
 };
 
 const MAX_EXPAND_LENGTH: usize = 1000;
 const PATH_CHUNK_SIZE: usize = 500_000;
-
 
 pub trait State {
     fn forward(&self) -> StateStruct;
@@ -52,9 +56,14 @@ pub fn render_async(request: &Request, ctx: &mut RenderContext) {
         expand_async(c, curr_iter, max_iter, &rules, ctx);
     }
 
+    ctx.setup_normalization();
+
+    // После инверсии Y нормализованные min/max могут поменяться местами.
+    let (x1, y1) = ctx.normalize(&Point::new(ctx.min_x, ctx.min_y));
+    let (x2, y2) = ctx.normalize(&Point::new(ctx.max_x, ctx.max_y));
     let _ = ctx
         .sender
-        .send(Bounds(ctx.min_x, ctx.min_y, ctx.max_x, ctx.max_y));
+        .send(Bounds(x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)));
 
     ctx.state = StateStruct::new(Point::new(0.0, 0.0), 90.0);
     ctx.stack.clear();
@@ -64,11 +73,14 @@ pub fn render_async(request: &Request, ctx: &mut RenderContext) {
     }
 
     for (depth, pb) in ctx.builders.iter_mut().enumerate() {
-        if let Some(path) = pb.clone().finish() {
+        if let Some(commands) = pb.finish() {
             let _ = ctx
                 .sender
-                .send(ImageChunk(depth as i32, ctx.max_depth, path));
-            pb.clear();
+                .send(PathChunkMessage(PathChunk::new(
+                    depth as i32,
+                    ctx.max_depth,
+                    commands,
+                )));
         }
     }
 
@@ -138,21 +150,35 @@ fn interpret_async(
                 let next = ctx.state.forward();
                 let depth = ctx.stack.len();
                 for _ in ctx.builders.len()..=depth {
-                    ctx.builders.push(tiny_skia::PathBuilder::new());
+                    ctx.builders.push(SvgPathBuilder::new());
                 }
-                let pb = &mut ctx.builders[depth];
-                pb.move_to(ctx.state.point.x, ctx.state.point.y);
-                pb.line_to(next.point.x, next.point.y);
+
+                let (x0, y0) = ctx.normalize(&ctx.state.point);
+                let (x1, y1) = ctx.normalize(&next.point);
+
+                let chunk = {
+                    let pb = &mut ctx.builders[depth];
+                    pb.move_to(x0, y0);
+                    pb.line_to(x1, y1);
+                    if pb.len() >= PATH_CHUNK_SIZE {
+                        pb.finish()
+                    } else {
+                        None
+                    }
+                };
+
+                if let Some(commands) = chunk {
+                    let _ = ctx
+                        .sender
+                        .send(PathChunkMessage(PathChunk::new(
+                            depth as i32,
+                            ctx.max_depth,
+                            commands,
+                        )));
+                }
+
                 ctx.segments_count += 1;
                 ctx.state = next;
-                if pb.len() >= PATH_CHUNK_SIZE {
-                    if let Some(path) = pb.clone().finish() {
-                        let _ = ctx
-                            .sender
-                            .send(ImageChunk(depth as i32, ctx.max_depth, path));
-                    }
-                    pb.clear();
-                }
             }
             '+' => ctx.state = ctx.state.turn(ctx.angle),
             '-' => ctx.state = ctx.state.turn(-ctx.angle),

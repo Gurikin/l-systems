@@ -24,13 +24,12 @@ use l_systems::{
         l_system::render_async,
         render_context::{
             RenderContext,
-            RenderMessage::{self, Bounds, Expanded, ImageChunk},
+            RenderMessage::{self, Bounds, Expanded, PathChunk},
         },
     },
-    models::{point::Point, request::Request, state::StateStruct},
+    models::{path_chunk::PathChunk as VectorPathChunk, point::Point, request::Request, state::StateStruct},
 };
 use log::{debug, info, trace};
-use tiny_skia::{LineCap, LineJoin, Paint, PathBuilder, Stroke, Transform};
 
 slint::include_modules!();
 
@@ -72,9 +71,12 @@ fn update_request(ui_weak: &slint::Weak<AppWindow>, request_id: &Arc<Mutex<i32>>
 
     let rules = get_rules_from_ui(&ui);
 
-    let request = make_request(ui, rules);
+    let request = make_request(&ui, rules);
 
     let (current_id, ui_weak_clone, request_id_clone) = update_request_id(ui_weak, request_id);
+
+    // Новый рисунок вписываем в окно заново.
+    ui.set_auto_fit(true);
 
     std::thread::spawn(move || {
         let _ = ui_control_async(request, current_id, ui_weak_clone, request_id_clone);
@@ -91,8 +93,8 @@ fn ui_control_async(
 
     let state = StateStruct::new(Point::new(0.0, 0.0), 90.0);
     let stack: VecDeque<StateStruct> = VecDeque::new();
-    let builders: Vec<PathBuilder> = (0..=request.get_iterations())
-        .map(|_| PathBuilder::new())
+    let builders = (0..=request.get_iterations())
+        .map(|_| l_systems::models::path_chunk::SvgPathBuilder::new())
         .collect();
     let (tx, rx): (Sender<RenderMessage>, Receiver<RenderMessage>) = mpsc::channel();
 
@@ -110,67 +112,34 @@ fn ui_control_async(
             max_y: f32::MIN,
             max_depth: 0,
             segments_count: 0,
+            norm_center_x: 0.0,
+            norm_center_y: 0.0,
+            norm_scale: 1.0,
         };
         render_async(&request, &mut ctx);
     });
 
-    // Create image canvas
-    let start_pixel_buffer = Instant::now();
-    let image_width = 2048u32;
-    let image_height = 2048u32;
-    let mut pixel_buffer =
-        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(image_width, image_height);
-    let mut pixmap =
-        tiny_skia::PixmapMut::from_bytes(pixel_buffer.make_mut_bytes(), image_width, image_height)
-            .unwrap();
-    pixmap.fill(tiny_skia::Color::TRANSPARENT);
-    let ellapsed_pixel_buffer = start_pixel_buffer.elapsed();
-    debug!("Pixel filling time = {ellapsed_pixel_buffer:?}");
-
-    let mut transform = Transform::identity();
+    let mut chunks: Vec<VectorPathChunk> = Vec::new();
+    let mut bounds = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
     let mut expanded = String::new();
     let mut segments_count: usize = 0;
 
     let path_build_time = Instant::now();
     while let Ok(message) = rx.recv() {
-        // info!("Message type: {message:?}");
         match message {
             Bounds(min_x, min_y, max_x, max_y) => {
                 info!(
                     "Bounds: min_x: {min_x:?}\tmin_y: {min_y:?}\tmax_x: {max_x:?}\tmax_y: {max_y:?}"
                 );
-                let w = (max_x - min_x).max(0.001);
-                let h = (max_y - min_y).max(0.001);
-                let margin = 20.0;
-                let avail_w = image_width as f32 - margin * 2.0;
-                let avail_h = image_height as f32 - margin * 2.0;
-                let scale = (avail_w / w).min(avail_h / h);
-                let cx = image_width as f32 / 2.0;
-                let cy = image_height as f32 / 2.0;
-                let bx = min_x + w / 2.0;
-                let by = min_y + h / 2.0;
-                transform =
-                    Transform::from_row(scale, 0.0, 0.0, -scale, -bx * scale + cx, by * scale + cy);
-                info!("Transform: {transform:?}");
+                bounds = (min_x, min_y, max_x, max_y);
             }
-            ImageChunk(depth, max_depth, path) => {
-                info!("Depth: {depth:?}\tPath.len: {:?}", path.len());
-                let mut paint = Paint::default();
-                paint.blend_mode = tiny_skia::BlendMode::Color;
-                paint.set_color(segment_color(depth, max_depth));
-                paint.anti_alias = true;
-                paint.force_hq_pipeline = false;
-
-                let width = segment_width(depth, max_depth);
-                let stroke = Stroke {
-                    width,
-                    line_cap: LineCap::Round, // Скругляем концы для красоты
-                    line_join: LineJoin::Round, // Скругляем изломы
-                    ..Default::default()
-                };
-
-                pixmap.stroke_path(&path, &paint, &stroke, transform, None);
-                path.clear();
+            PathChunk(chunk) => {
+                info!(
+                    "Depth: {}\tCommands len: {}",
+                    chunk.depth,
+                    chunk.commands.len()
+                );
+                chunks.push(chunk);
             }
             Expanded(exp_str, seg_cnt) => {
                 expanded = exp_str;
@@ -192,9 +161,31 @@ fn ui_control_async(
         drop(id_guard);
 
         if let Some(ui) = ui_weak_ref.upgrade() {
-            let image = slint::Image::from_rgba8(pixel_buffer);
-            ui.set_canvas_image(image);
+            let layers: Vec<PathLayer> = chunks
+                .into_iter()
+                .map(|chunk| {
+                    let (r, g, b, a) = segment_color(chunk.depth, chunk.max_depth);
+                    PathLayer {
+                        commands: chunk.commands.into(),
+                        color: slint::Color::from_argb_u8(a, r, g, b),
+                        stroke_width: segment_width(chunk.depth, chunk.max_depth),
+                    }
+                })
+                .collect();
+
+            let model = std::rc::Rc::new(slint::VecModel::from(layers));
+            ui.set_layers(model.into());
+
+            let (min_x, min_y, max_x, max_y) = bounds;
+            ui.set_bounds_x(min_x);
+            ui.set_bounds_y(min_y);
+            ui.set_bounds_w((max_x - min_x).max(0.0001));
+            ui.set_bounds_h((max_y - min_y).max(0.0001));
             ui.set_expanded_text(expanded.clone().into());
+
+            if ui.get_auto_fit() {
+                ui.invoke_fit_view();
+            }
         }
     });
     let ui_stream_time_ellapsed = ui_stream_time.elapsed();
@@ -220,7 +211,7 @@ fn update_request_id(
     (current_id, ui_weak_clone, request_id_clone)
 }
 
-fn make_request(ui: AppWindow, rules: HashMap<char, String>) -> Request {
+fn make_request(ui: &AppWindow, rules: HashMap<char, String>) -> Request {
     Request::new(
         ui.get_axiom_text().to_string(),
         rules,
@@ -248,10 +239,11 @@ fn get_rules_from_ui(ui: &AppWindow) -> HashMap<char, String> {
     rules
 }
 
-/// Вычисляет цвет в зависимости от глубины (от темно-зеленого к светло-зеленому)
-fn segment_color(depth: i32, max_depth: i32) -> tiny_skia::Color {
+/// Вычисляет цвет в зависимости от глубины (от темно-зеленого к светло-зеленому).
+/// Возвращает (r, g, b, a).
+fn segment_color(depth: i32, max_depth: i32) -> (u8, u8, u8, u8) {
     if max_depth == 0 {
-        return tiny_skia::Color::from_rgba8(20, 83, 45, 255);
+        return (20, 83, 45, 255);
     }
     let t = depth as f32 / max_depth as f32;
 
@@ -259,27 +251,21 @@ fn segment_color(depth: i32, max_depth: i32) -> tiny_skia::Color {
     let alpha = mix(200.0, 255.0);
     trace!("Depth = {depth:?};\tMaxDepth = {max_depth:?};\tAlpha = {alpha:?}");
 
-    tiny_skia::Color::from_rgba8(
-        mix(20.0, 74.0),  //red
-        mix(83.0, 222.0), //green
-        mix(45.0, 128.0), //blue
-        alpha,            //alpha
+    (
+        mix(20.0, 74.0),  // red
+        mix(83.0, 222.0), // green
+        mix(45.0, 128.0), // blue
+        alpha,            // alpha
     )
 }
 
-/// Вычисляет толщину линии в зависимости от глубины (от 0.1 до 0.45)
+/// Вычисляет толщину линии в пикселях в зависимости от глубины.
+/// Толщина задаётся в экранных пикселях и не зависит от зума,
+/// поэтому линии остаются чёткими при любом приближении.
 fn segment_width(depth: i32, max_depth: i32) -> f32 {
     if max_depth == 0 {
-        return 0.0;
+        return 1.2;
     }
     let t = depth as f32 / max_depth as f32;
-    0.6 - 0.3 * t
+    1.4 - 0.9 * t
 }
-/* fn segment_width(depth: i32, max_depth: i32) -> f32 {
-    if max_depth == 0 {
-        return 0.1;
-    }
-    let t = depth as f32 / max_depth as f32;
-    0.45 - 0.37125 * t
-}
- */

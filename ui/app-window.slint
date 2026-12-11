@@ -6,7 +6,15 @@ import {
     ComboBox,
     ScrollView,
     Palette,
+    Button,
 } from "std-widgets.slint";
+
+// Один векторный слой: путь в формате SVG + цвет и толщина.
+export struct PathLayer {
+    commands: string,
+    color: color,
+    stroke-width: length,
+}
 
 export component AppWindow inherits Window {
     title: "L-system";
@@ -38,8 +46,67 @@ export component AppWindow inherits Window {
     in-out property <float> initial-angle <=> initial-angle-slider.value;
 
     in property <string> expanded-text: "";
-    in property <image> canvas-image;
-    in-out property <angle> view-rotation: initial-angle-slider.value * 1deg;
+    // Поворот вида в градусах.
+    out property <float> view-rotation-deg: initial-angle-slider.value;
+
+    // --- Векторная сцена ---
+    in property <[PathLayer]> layers;
+
+    // Границы рисунка в нормализованных координатах (для Fit).
+    in property <float> bounds-x: 0;
+    in property <float> bounds-y: 0;
+    in property <float> bounds-w: 1;
+    in property <float> bounds-h: 1;
+
+    // Пользовательский вид: левый верхний угол в координатах рисунка
+    // и масштаб (пикселей на единицу рисунка).
+    in-out property <float> zoom-x1: 0;
+    in-out property <float> zoom-y1: 0;
+    in-out property <float> zoom-scale: 1;
+
+    // Пока true — рисунок автоматически вписывается в окно,
+    // а zoom-* игнорируются.
+    in-out property <bool> auto-fit: true;
+
+    // Размер холста (без панели настроек).
+    out property <float> canvas-w: (root.width - 320px) / 1px;
+    out property <float> canvas-h: root.height / 1px;
+
+    // Размер видимой области в координатах рисунка.
+    out property <float> view-w: root.canvas-w / Math.max(root.view-scale, 0.000001);
+    out property <float> view-h: root.canvas-h / Math.max(root.view-scale, 0.000001);
+
+    // Масштаб вписывания: 95% от размера холста с учётом поворота.
+    out property <float> fit-scale: {
+        (root.bounds-w > 0 && root.bounds-h > 0 && root.canvas-w > 0 && root.canvas-h > 0)
+            ? Math.max(
+                Math.min(
+                    root.canvas-w / root.rotated-w,
+                    root.canvas-h / root.rotated-h
+                ) * 0.95,
+                0.000001
+            )
+            : 1;
+    }
+
+    // Размеры границ рисунка после поворота на view-rotation.
+    out property <float> rotated-w: {
+        let a = root.view-rotation-deg * 1deg;
+        Math.abs(root.bounds-w * Math.cos(a)) + Math.abs(root.bounds-h * Math.sin(a));
+    }
+    out property <float> rotated-h: {
+        let a = root.view-rotation-deg * 1deg;
+        Math.abs(root.bounds-w * Math.sin(a)) + Math.abs(root.bounds-h * Math.cos(a));
+    }
+
+    // Итоговый вид, который используется для отрисовки.
+    out property <float> view-scale: root.auto-fit ? root.fit-scale : root.zoom-scale;
+    out property <float> view-x1: root.auto-fit
+        ? root.bounds-x + root.bounds-w / 2 - root.canvas-w / (2 * root.fit-scale)
+        : root.zoom-x1;
+    out property <float> view-y1: root.auto-fit
+        ? root.bounds-y + root.bounds-h / 2 - root.canvas-h / (2 * root.fit-scale)
+        : root.zoom-y1;
 
     callback update-request();
 
@@ -52,6 +119,11 @@ export component AppWindow inherits Window {
     changed rule3-to => { root.update-request(); }
     changed angle => { root.update-request(); }
     changed iterations => { root.update-request(); }
+
+    // Включает режим автовписывания.
+    public function fit-view() {
+        root.auto-fit = true;
+    }
 
     HorizontalLayout {
         Rectangle {
@@ -295,6 +367,24 @@ export component AppWindow inherits Window {
                         }
                     }
 
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Button {
+                            text: "Fit";
+                            clicked => {
+                                root.fit-view();
+                            }
+                        }
+
+                        Text {
+                            text: "Scroll — zoom, drag — pan";
+                            vertical-alignment: center;
+                            font-size: 12px;
+                            color: Palette.alternate-foreground;
+                        }
+                    }
+
                     Rectangle {
                         height: 100px;
                         background: Palette.control-background;
@@ -327,15 +417,81 @@ export component AppWindow inherits Window {
             vertical-stretch: 1;
             clip: true;
 
-            // Просто выводим готовую картинку
-            Image {
-                source: root.canvas-image;
-                width: 100%;
-                height: 100%;
-                // image-fit: contain; // Если нужно сохранять пропорции
-                cache-rendering-hint: true;
-                transform-rotation: root.view-rotation;
-                transform-origin: {x: self.width / 2.0, y: self.height / 2.0};
+            for layer in root.layers : Path {
+                x: 0;
+                y: 0;
+                width: canvas.width;
+                height: canvas.height;
+
+                commands: layer.commands;
+                fill: transparent;
+                stroke: layer.color;
+                stroke-width: layer.stroke-width;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+
+                // Видимая область рисунка.
+                viewbox-x: root.view-x1;
+                viewbox-y: root.view-y1;
+                viewbox-width: root.view-w;
+                viewbox-height: root.view-h;
+                fit: fill;
+
+                // Поворот вида (слайдер Initial Angle).
+                transform-rotation: root.view-rotation-deg * 1deg;
+                transform-origin: { x: canvas.width / 2, y: canvas.height / 2 };
+            }
+
+            // --- Зум и панорамирование ---
+            TouchArea {
+                // previous position during panning
+                property <length> last-x;
+                property <length> last-y;
+
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) {
+                        self.last-x = self.mouse-x;
+                        self.last-y = self.mouse-y;
+                    }
+                }
+
+                moved => {
+                    let dx = (self.mouse-x - self.last-x) / 1px;
+                    let dy = (self.mouse-y - self.last-y) / 1px;
+
+                    // Запоминаем текущий вид перед отключением автовписывания.
+                    let x1 = root.view-x1;
+                    let y1 = root.view-y1;
+                    let s = root.view-scale;
+
+                    root.auto-fit = false;
+                    root.zoom-scale = s;
+                    root.zoom-x1 = x1 - dx / s;
+                    root.zoom-y1 = y1 - dy / s;
+
+                    self.last-x = self.mouse-x;
+                    self.last-y = self.mouse-y;
+                }
+
+                scroll-event(event) => {
+                    // delta-y > 0 — колесо вверх (приближение).
+                    let factor = Math.pow(1.0015, event.delta-y / 1px);
+                    let new-scale = Math.clamp(root.view-scale * factor, 0.0001, 1000000);
+
+                    let mx = self.mouse-x / 1px;
+                    let my = self.mouse-y / 1px;
+
+                    // Точка рисунка под курсором должна остаться под курсором.
+                    let wx = root.view-x1 + mx / root.view-scale;
+                    let wy = root.view-y1 + my / root.view-scale;
+
+                    root.auto-fit = false;
+                    root.zoom-scale = new-scale;
+                    root.zoom-x1 = wx - mx / new-scale;
+                    root.zoom-y1 = wy - my / new-scale;
+
+                    EventResult.accept
+                }
             }
         }
     }
