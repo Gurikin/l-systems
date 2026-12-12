@@ -53,7 +53,7 @@ fn main() -> Result<(), slint::PlatformError> {
     log4rs::init_file("log4rs/log4rs.yaml", Default::default()).unwrap();
     info!("Start application L-Systems");
 
-    unsafe { std::env::set_var("SLINT_BACKEND", "femtovg-wgpu") }; //"software") }; //"winit-software") };//"femtovg-wgpu") };
+    unsafe { std::env::set_var("SLINT_BACKEND", "renderer-winit-software") }; //"software") }; //"winit-software") };//"femtovg-wgpu") };
     let ui = AppWindow::new()?;
 
     ui_logic(&ui);

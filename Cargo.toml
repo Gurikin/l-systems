@@ -6,7 +6,11 @@ edition = "2024"
 [dependencies]
 log = "0.4.35"
 log4rs = { version = "1.4.0", features = ["gzip"] }
-slint = { version = "1.19.1", features = ["renderer-femtovg-wgpu"] } #["renderer-software"]} #["renderer-winit-software"]} #
+slint = { version = "1.19.1", features = [
+    "renderer-femtovg-wgpu",
+    "renderer-software",
+    "renderer-winit-software",
+] }
 dhat = { version = "0.3.3", optional = true }
 mimalloc = "0.1.52"
 

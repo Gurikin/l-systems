@@ -15,16 +15,14 @@ pub const MIN_SEGMENT_PX: f32 = 0.6;
 /// Целевая верхняя граница числа сегментов, отправляемых в GPU.
 ///
 /// Slint/femtovg тесселирует все `Path`-элементы в общий вершинный буфер,
-/// расходуя около 256 байт на сегмент. 2 млн сегментов — это ~512 МБ,
-/// что заведомо ниже лимита wgpu на размер буфера (4 ГиБ - 1 байт).
-pub const MAX_SEGMENTS: usize = 2_000_000;
+/// расходуя около 256 байт на сегмент. Кроме того, femtovg разбирает строки
+/// SVG-путей на стороне UI-потока. Эмпирически: 500 тыс. сегментов —
+/// комфортный предел, при 1.8 млн интерфейс перестаёт отвечать.
+pub const MAX_SEGMENTS: usize = 500_000;
 
 /// Жёсткий предохранитель: если оценка видимой плотности оказалась заниженной
 /// и сегментов набралось больше, дальнейшие сегменты не отправляются в UI.
-///
-/// 4 млн сегментов ≈ 1 ГБ вершинного буфера — всё ещё с запасом ниже
-/// аппаратного лимита, но уже с риском для памяти видеокарты.
-pub const HARD_MAX_SEGMENTS: usize = 4_000_000;
+pub const HARD_MAX_SEGMENTS: usize = 1_000_000;
 
 /// Шаг прореживания сегментов для текущего масштаба.
 ///
@@ -298,4 +296,136 @@ pub enum RenderMessage {
     PathChunk(PathChunk),
     Stats(RenderStats),
     Expanded(String, usize),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(auto_fit: bool, scale: f32, x1: f32, y1: f32, w: f32, h: f32) -> ViewParams {
+        ViewParams {
+            view_scale: scale,
+            canvas_w: 1080.0,
+            canvas_h: 900.0,
+            auto_fit,
+            rotation_deg: 0.0,
+            view_x1: x1,
+            view_y1: y1,
+            view_w: w,
+            view_h: h,
+        }
+    }
+
+    #[test]
+    fn stride_is_one_when_segments_are_long_and_few() {
+        assert_eq!(compute_stride(1_000, 10.0), 1);
+        assert_eq!(compute_stride(1_000, 1.0), 1);
+    }
+
+    #[test]
+    fn stride_thins_subpixel_segments() {
+        // Сегмент 0.3 px: нужно рисовать не чаще, чем раз в 2 сегмента.
+        assert_eq!(compute_stride(1_000, 0.3), 2);
+        // Сегмент 0.06 px: примерно раз в 10 сегментов (f32 даёт 10 или 11).
+        let stride = compute_stride(1_000, 0.06);
+        assert!((10..=11).contains(&stride), "stride = {stride}");
+    }
+
+    #[test]
+    fn stride_respects_segment_budget() {
+        // 16.7 млн сегментов при бюджете 500 тыс.: шаг не меньше 34.
+        let stride = compute_stride(16_777_216, 100.0);
+        assert_eq!(stride, 34);
+        assert!(16_777_216 / stride <= MAX_SEGMENTS);
+    }
+
+    #[test]
+    fn stride_combines_pixel_and_budget_limits() {
+        // Оба ограничения: берётся большее.
+        let stride = compute_stride(16_777_216, 0.1);
+        assert_eq!(stride, 34);
+    }
+
+    #[test]
+    fn lod_inactive_for_small_artwork() {
+        let plan = plan_lod(768, 0.5, 0.5, 1.0, &view(true, 1.0, 0.0, 0.0, 1.0, 1.0));
+        assert!(!plan.active);
+        assert_eq!(plan.stride, 1);
+        assert!(plan.view_rect.is_none());
+    }
+
+    #[test]
+    fn lod_active_for_huge_artwork_in_auto_fit() {
+        let plan = plan_lod(
+            16_777_216,
+            0.67,
+            1.0,
+            1.0,
+            &view(true, 1.0, -0.5, -0.5, 1.0, 1.0),
+        );
+        assert!(plan.active);
+        assert_eq!(plan.stride, 34);
+        // При автовписывании виден весь рисунок — отсечение не нужно.
+        assert!(plan.view_rect.is_none());
+    }
+
+    #[test]
+    fn culling_estimates_visible_fraction() {
+        // Глубокий зум (8x) в центр: видимая область — 1/8 рисунка по каждой
+        // оси. С учётом запаса на панорамирование область отсечения — 1/4
+        // по каждой оси, то есть около 1/16 площади.
+        let plan = plan_lod(
+            16_777_216,
+            1.0,
+            1.0,
+            1.0,
+            &view(false, 4000.0, -0.0625, -0.0625, 0.125, 0.125),
+        );
+        assert!(plan.active);
+        assert!(plan.view_rect.is_some());
+        assert!(
+            plan.expected_visible < 16_777_216 / 8,
+            "expected_visible = {}",
+            plan.expected_visible
+        );
+        // Бюджет видимых сегментов тоже ограничен.
+        assert!(plan.stride >= 2, "stride = {}", plan.stride);
+    }
+
+    #[test]
+    fn small_zoom_keeps_whole_artwork() {
+        // При 2x зуме запас на панорамирование покрывает весь рисунок,
+        // поэтому отсечение не включается — это ожидаемо и безопасно.
+        let plan = plan_lod(
+            16_777_216,
+            1.0,
+            1.0,
+            1.0,
+            &view(false, 1000.0, -0.25, -0.25, 0.5, 0.5),
+        );
+        assert_eq!(plan.expected_visible, 16_777_216);
+    }
+
+    #[test]
+    fn view_rect_overlap_area() {
+        let a = ViewRect::from_view(0.0, 0.0, 2.0, 2.0);
+        let b = ViewRect::from_view(1.0, 1.0, 2.0, 2.0);
+        assert!((a.overlap_area(&b) - 1.0).abs() < 1e-6);
+
+        let far = ViewRect::from_view(10.0, 10.0, 1.0, 1.0);
+        assert_eq!(a.overlap_area(&far), 0.0);
+    }
+
+    #[test]
+    fn view_rect_segment_intersection() {
+        let rect = ViewRect::from_view(0.0, 0.0, 1.0, 1.0);
+        // Внутри.
+        assert!(rect.intersects_segment(0.2, 0.2, 0.8, 0.8, 0.0));
+        // Пересекает границу.
+        assert!(rect.intersects_segment(-1.0, 0.5, 0.5, 0.5, 0.0));
+        // Снаружи.
+        assert!(!rect.intersects_segment(2.0, 2.0, 3.0, 3.0, 0.0));
+        // Снаружи, но в пределах допуска.
+        assert!(rect.intersects_segment(1.02, 0.5, 1.05, 0.5, 0.05));
+    }
 }

@@ -64,7 +64,7 @@ impl SvgPathBuilder {
     ///
     /// Возвращает `true`, если сегмент попал в команды.
     pub fn push_segment(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, stride: usize) -> bool {
-        let draw = stride <= 1 || self.seen % stride == 0;
+        let draw = stride <= 1 || self.seen.is_multiple_of(stride);
         self.seen += 1;
 
         // Начало сегмента совпадает с концом предыдущего обработанного?
@@ -133,5 +133,79 @@ impl SvgPathBuilder {
         self.segments = 0;
         self.has_last = false;
         Some(std::mem::take(&mut self.commands))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn count(cmd: &str, ch: char) -> usize {
+        cmd.chars().filter(|c| *c == ch).count()
+    }
+
+    #[test]
+    fn draws_every_segment_without_thinning() {
+        let mut pb = SvgPathBuilder::new();
+        assert!(pb.push_segment(0.0, 0.0, 1.0, 0.0, 1));
+        assert!(pb.push_segment(1.0, 0.0, 2.0, 0.0, 1));
+
+        let cmd = pb.finish().unwrap();
+        assert_eq!(count(&cmd, 'M'), 1, "цепочка должна быть непрерывной");
+        assert_eq!(count(&cmd, 'L'), 2);
+        assert_eq!(pb.len(), 0);
+    }
+
+    #[test]
+    fn starts_new_subpath_on_gap() {
+        let mut pb = SvgPathBuilder::new();
+        pb.push_segment(0.0, 0.0, 1.0, 0.0, 1);
+        pb.push_segment(5.0, 5.0, 6.0, 5.0, 1);
+
+        let cmd = pb.finish().unwrap();
+        assert_eq!(count(&cmd, 'M'), 2, "разрыв должен начинать новый подпуть");
+        assert_eq!(count(&cmd, 'L'), 2);
+    }
+
+    #[test]
+    fn thinning_keeps_chain_continuous() {
+        let mut pb = SvgPathBuilder::new();
+        // stride 2: рисуется 1-й и 3-й, 2-й поглощается.
+        assert!(pb.push_segment(0.0, 0.0, 1.0, 0.0, 2));
+        assert!(!pb.push_segment(1.0, 0.0, 2.0, 0.0, 2));
+        assert!(pb.push_segment(2.0, 0.0, 3.0, 0.0, 2));
+
+        let cmd = pb.finish().unwrap();
+        assert_eq!(count(&cmd, 'M'), 1);
+        assert_eq!(count(&cmd, 'L'), 2);
+        // Последняя линия должна дотянуться до конца третьего сегмента.
+        assert!(cmd.contains("L3.000000 0.000000"), "cmd = {cmd}");
+    }
+
+    #[test]
+    fn skipped_segment_after_gap_does_not_create_false_line() {
+        let mut pb = SvgPathBuilder::new();
+        pb.push_segment(0.0, 0.0, 1.0, 0.0, 1);
+        // Пропуск сразу после разрыва не должен тянуть линию из (1,0).
+        assert!(!pb.push_segment(5.0, 5.0, 6.0, 5.0, 2));
+        assert!(pb.push_segment(6.0, 5.0, 7.0, 5.0, 2));
+
+        let cmd = pb.finish().unwrap();
+        assert_eq!(count(&cmd, 'M'), 2, "cmd = {cmd}");
+        assert!(!cmd.contains("L5.000000 5.000000L"), "cmd = {cmd}");
+    }
+
+    #[test]
+    fn thinning_phase_continues_across_chunks() {
+        let mut pb = SvgPathBuilder::new();
+        // Первый чанк: 2 сегмента, stride 2 — нарисован первый.
+        pb.push_segment(0.0, 0.0, 1.0, 0.0, 2);
+        pb.push_segment(1.0, 0.0, 2.0, 0.0, 2);
+        let _ = pb.finish();
+
+        // Второй чанк: фаза продолжается — третий сегмент (seen = 2) рисуется.
+        assert!(pb.push_segment(2.0, 0.0, 3.0, 0.0, 2));
+        let cmd = pb.finish().unwrap();
+        assert_eq!(count(&cmd, 'L'), 1, "cmd = {cmd}");
     }
 }

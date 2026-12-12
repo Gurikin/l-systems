@@ -253,6 +253,7 @@ fn interpret_async(
                     let drawn = pb.push_segment(x0, y0, x1, y1, ctx.stride);
                     if drawn {
                         ctx.segments_count += 1;
+                        ctx.drawn_segments += 1;
                     }
                     if pb.len() >= PATH_CHUNK_SIZE {
                         pb.finish()
@@ -271,7 +272,6 @@ fn interpret_async(
                         )));
                 }
 
-                ctx.drawn_segments += 1;
                 ctx.state = next;
             }
             '+' => ctx.state = ctx.state.turn(ctx.angle),
@@ -302,5 +302,135 @@ fn interpret_async(
         Ok(())
     } else {
         Err(errors)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        l_systems::render_context::{
+            HARD_MAX_SEGMENTS, MAX_SEGMENTS, RenderContext, RenderMessage,
+        },
+        models::{point::Point, request::ViewParams, state::StateStruct},
+    };
+    use std::{collections::VecDeque, sync::mpsc};
+
+    fn render(
+        axiom: &str,
+        rules: &[(char, &str)],
+        iterations: i32,
+        angle: f32,
+        view: ViewParams,
+    ) -> (usize, usize, usize) {
+        let rules: HashMap<char, String> = rules
+            .iter()
+            .map(|(k, v)| (*k, v.to_string()))
+            .collect();
+        let request = Request::new(axiom.to_string(), rules, iterations, angle, view);
+
+        let (tx, rx) = mpsc::channel();
+        // Сборщик сообщений в отдельном потоке: канал неограниченный,
+        // поэтому без читателя накопились бы все чанки сразу.
+        let collector = std::thread::spawn(move || {
+            let mut total = 0usize;
+            let mut drawn = 0usize;
+            let mut stride = 1usize;
+            for msg in rx {
+                match msg {
+                    RenderMessage::Stats(stats) => {
+                        total = stats.total_segments;
+                        drawn = stats.drawn_segments;
+                        stride = stats.stride;
+                    }
+                    RenderMessage::Expanded(_, _) => break,
+                    _ => {}
+                }
+            }
+            (total, drawn, stride)
+        });
+
+        let builders = (0..=request.get_iterations())
+            .map(|_| SvgPathBuilder::new())
+            .collect();
+        let mut ctx = RenderContext {
+            angle: request.get_angle(),
+            state: StateStruct::new(Point::new(0.0, 0.0), 90.0),
+            stack: VecDeque::new(),
+            builders,
+            expanded: String::new(),
+            sender: tx,
+            min_x: f32::MAX,
+            min_y: f32::MAX,
+            max_x: f32::MIN,
+            max_y: f32::MIN,
+            max_depth: 0,
+            segments_count: 0,
+            norm_center_x: 0.0,
+            norm_center_y: 0.0,
+            norm_scale: 1.0,
+            total_segments: 0,
+            stride: 1,
+            view_rect: None,
+            view_pad: 0.0,
+            drawn_segments: 0,
+            truncated: false,
+        };
+        render_async(&request, &mut ctx);
+
+        collector.join().unwrap()
+    }
+
+    fn fit_view() -> ViewParams {
+        ViewParams {
+            view_scale: 1.0,
+            canvas_w: 1080.0,
+            canvas_h: 900.0,
+            auto_fit: true,
+            rotation_deg: 0.0,
+            view_x1: -0.5,
+            view_y1: -0.5,
+            view_w: 1.0,
+            view_h: 1.0,
+        }
+    }
+
+    /// Малое дерево рисуется полностью, без LOD.
+    #[test]
+    fn small_plant_draws_all_segments() {
+        let (total, drawn, stride) = render(
+            "X",
+            &[('X', "F+[[X]-X]-F[-FX]+X"), ('F', "FF")],
+            5,
+            25.0,
+            fit_view(),
+        );
+        assert_eq!(stride, 1);
+        assert_eq!(drawn, total);
+        assert!(total > 0);
+    }
+
+    /// Главный регресс-тест: 16.7 млн сегментов (Bush, 8 итераций)
+    /// не должны отправляться в GPU целиком — иначе падение wgpu.
+    #[test]
+    fn huge_bush_respects_segment_budget() {
+        let (total, drawn, stride) = render(
+            "F",
+            &[('F', "FF+[+F-F-F]-[-F+F+F]")],
+            8,
+            22.5,
+            fit_view(),
+        );
+
+        assert_eq!(total, 16_777_216, "Bush(8) должен дать 8^8 сегментов");
+        assert!(stride >= 34, "stride = {stride}");
+        assert!(
+            drawn <= HARD_MAX_SEGMENTS,
+            "drawn = {drawn} превышает предохранитель"
+        );
+        assert!(
+            drawn <= MAX_SEGMENTS * 2,
+            "drawn = {drawn} значительно превышает бюджет"
+        );
     }
 }
