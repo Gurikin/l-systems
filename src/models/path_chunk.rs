@@ -28,15 +28,25 @@ impl PathChunk {
 
 /// Построитель SVG path для одного фрагмента.
 ///
-/// Повторяет интерфейс, который раньше давал `tiny_skia::PathBuilder`:
-/// `move_to` + `line_to` на каждый сегмент. Если сегменты идут подряд,
-/// лишний `M` не пишется — получается одна непрерывная цепочка.
+/// На каждый сегмент вызывается [`SvgPathBuilder::push_segment`]. Если сегменты
+/// идут подряд, лишний `M` не пишется — получается одна непрерывная цепочка.
+///
+/// Прореживание (LOD): при `stride > 1` в команды попадает только каждый
+/// `stride`-й сегмент, но цепочка не рвётся: пропущенные сегменты «поглощаются»
+/// следующей командой `L`, которая соединяет последнюю записанную точку
+/// с концом нарисованного сегмента. На экране это неотличимо от сплошной
+/// линии, пока экранная длина сегмента меньше пикселя.
 #[derive(Debug, Default)]
 pub struct SvgPathBuilder {
     commands: String,
     last_x: f32,
     last_y: f32,
     has_last: bool,
+    /// Сколько сегментов прошло через построитель (включая пропущенные).
+    /// Не сбрасывается при `finish`, чтобы фаза прореживания не «прыгала»
+    /// на границах чанков.
+    seen: usize,
+    /// Количество записанных (нарисованных) сегментов в текущем чанке.
     segments: usize,
 }
 
@@ -45,41 +55,64 @@ impl SvgPathBuilder {
         Self::default()
     }
 
-    pub fn move_to(&mut self, x: f32, y: f32) {
-        if self.has_last
-            && (self.last_x - x).abs() < POINT_EPSILON
-            && (self.last_y - y).abs() < POINT_EPSILON
-        {
-            return;
+    /// Добавляет сегмент `(x0, y0) -> (x1, y1)`.
+    ///
+    /// `stride` — шаг прореживания: 1 — рисуются все сегменты, 2 — каждый
+    /// второй и т.д. Пропущенный сегмент не пишется в команды, но его конец
+    /// запоминается как продолжение цепочки: следующий нарисованный сегмент
+    /// соединится с ним одной прямой, поэтому линия остаётся непрерывной.
+    ///
+    /// Возвращает `true`, если сегмент попал в команды.
+    pub fn push_segment(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, stride: usize) -> bool {
+        let draw = stride <= 1 || self.seen % stride == 0;
+        self.seen += 1;
+
+        // Начало сегмента совпадает с концом предыдущего обработанного?
+        let contiguous = self.has_last
+            && (self.last_x - x0).abs() < POINT_EPSILON
+            && (self.last_y - y0).abs() < POINT_EPSILON;
+
+        if draw {
+            if !contiguous {
+                // Разрыв (новая ветка после `]` или начало пути) — нужен `M`.
+                self.push_move(x0, y0);
+            }
+            self.push_line(x1, y1);
+            self.has_last = true;
+            self.last_x = x1;
+            self.last_y = y1;
+        } else if contiguous {
+            // Пропуск внутри непрерывной цепочки: запоминаем конец, чтобы
+            // следующий `L` перекрыл пропуск прямой.
+            self.last_x = x1;
+            self.last_y = y1;
+        } else {
+            // Пропуск сразу после разрыва: следующая отрисовка начнётся с `M`,
+            // иначе получилась бы ложная линия через разрыв.
+            self.has_last = false;
         }
 
+        draw
+    }
+
+    fn push_move(&mut self, x: f32, y: f32) {
         let _ = write!(
             self.commands,
             "M{x:.prec$} {y:.prec$}",
             prec = COORD_PRECISION
         );
-        self.last_x = x;
-        self.last_y = y;
-        self.has_last = true;
     }
 
-    pub fn line_to(&mut self, x: f32, y: f32) {
-        if !self.has_last {
-            self.move_to(x, y);
-            return;
-        }
-
+    fn push_line(&mut self, x: f32, y: f32) {
         let _ = write!(
             self.commands,
             "L{x:.prec$} {y:.prec$}",
             prec = COORD_PRECISION
         );
-        self.last_x = x;
-        self.last_y = y;
         self.segments += 1;
     }
 
-    /// Количество сегментов (линий) в текущем фрагменте.
+    /// Количество нарисованных сегментов (линий) в текущем фрагменте.
     pub fn len(&self) -> usize {
         self.segments
     }
@@ -89,6 +122,9 @@ impl SvgPathBuilder {
     }
 
     /// Забирает накопленные команды и очищает построитель.
+    ///
+    /// `seen` намеренно не сбрасывается: фаза прореживания должна
+    /// продолжаться между чанками.
     pub fn finish(&mut self) -> Option<String> {
         if self.commands.is_empty() {
             return None;

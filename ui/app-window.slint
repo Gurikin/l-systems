@@ -109,6 +109,9 @@ export component AppWindow inherits Window {
         : root.zoom-y1;
 
     callback update-request();
+    // Сообщает Rust, что вид (зум/пан/Fit) изменился и, возможно,
+    // нужно перегенерировать уровень детализации.
+    callback view-changed();
 
     changed axiom-text => { root.update-request(); }
     changed rule1-from => { root.update-request(); }
@@ -119,6 +122,12 @@ export component AppWindow inherits Window {
     changed rule3-to => { root.update-request(); }
     changed angle => { root.update-request(); }
     changed iterations => { root.update-request(); }
+
+    // Зум и пан меняют масштаб отображения — уровень детализации
+    // может потребовать пересчёта (debounce на стороне Rust).
+    changed zoom-x1 => { root.view-changed(); }
+    changed zoom-y1 => { root.view-changed(); }
+    changed zoom-scale => { root.view-changed(); }
 
     // Включает режим автовписывания.
     public function fit-view() {
@@ -374,6 +383,9 @@ export component AppWindow inherits Window {
                             text: "Fit";
                             clicked => {
                                 root.fit-view();
+                                // После вписывания масштаб мог измениться
+                                // достаточно сильно для смены LOD.
+                                root.view-changed();
                             }
                         }
 
