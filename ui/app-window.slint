@@ -108,6 +108,8 @@ export component AppWindow inherits Window {
         ? root.bounds-y + root.bounds-h / 2 - root.canvas-h / (2 * root.fit-scale)
         : root.zoom-y1;
 
+    out property <float> max-iterations: 10.0;
+
     callback update-request();
     // Сообщает Rust, что вид (зум/пан/Fit) изменился и, возможно,
     // нужно перегенерировать уровень детализации.
@@ -174,6 +176,7 @@ export component AppWindow inherits Window {
                                     root.angle = 60;
                                     root.iterations = 4;
                                     root.initial-angle = 0;
+                                    root.max-iterations = 10;
                                 } else if (value == root.preset-names[2]) { // Sierpinski Triangle
                                     root.axiom-text = "F-G-G";
                                     root.rule1-from = "F";
@@ -185,6 +188,7 @@ export component AppWindow inherits Window {
                                     root.angle = 120;
                                     root.iterations = 5;
                                     root.initial-angle = 0;
+                                    root.max-iterations = 15;
                                 } else if (value == root.preset-names[3]) { // Dragon Curve
                                     root.axiom-text = "F";
                                     root.rule1-from = "F";
@@ -196,6 +200,7 @@ export component AppWindow inherits Window {
                                     root.angle = 90;
                                     root.iterations = 10;
                                     root.initial-angle = 0;
+                                    root.max-iterations = 15;
                                 } else if (value == root.preset-names[4]) { // Fractal Plant
                                     root.axiom-text = "X";
                                     root.rule1-from = "X";
@@ -207,6 +212,7 @@ export component AppWindow inherits Window {
                                     root.angle = 25;
                                     root.iterations = 5;
                                     root.initial-angle = 0;
+                                    root.max-iterations = 12;
                                 } else if (value == root.preset-names[5]) { // Hilbert
                                     root.axiom-text = "A";
                                     root.rule1-from = "A";
@@ -218,6 +224,7 @@ export component AppWindow inherits Window {
                                     root.angle = 90;
                                     root.iterations = 5;
                                     root.initial-angle = 0;
+                                    root.max-iterations = 12;
                                 } else if (value == root.preset-names[6]) { // Bush
                                     root.axiom-text = "F";
                                     root.rule1-from = "F";
@@ -229,6 +236,7 @@ export component AppWindow inherits Window {
                                     root.angle = 22.5;
                                     root.iterations = 4;
                                     root.initial-angle = 0;
+                                    root.max-iterations = 8;
                                 }
                             }
                         }
@@ -366,7 +374,7 @@ export component AppWindow inherits Window {
 
                         iterations-slider := Slider {
                             minimum: 0.0;
-                            maximum: 10.0;
+                            maximum: root.max-iterations;
                             step: 1.0;
                             value: 1.0;
                             changed(val) => {
