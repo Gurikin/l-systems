@@ -440,11 +440,8 @@ export component AppWindow inherits Window {
             for layer in root.layers : Path {
                 x: 0;
                 y: 0;
-                width: canvas.width;
-                height: canvas.height;
 
                 commands: layer.commands;
-                fill: transparent;
                 stroke: layer.color;
                 stroke-width: layer.stroke-width;
                 stroke-line-cap: round;
